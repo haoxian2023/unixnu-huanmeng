@@ -2,13 +2,18 @@
 
 更新于：2026-12-24
 
-### 0-decclose1-20261224. 修复"关闭解码会话时漏交未完成的帧"（网页视频卡在加载），镜像 `decclose1` 构建中
+### 0-decclose1-20261224. 修复"关闭解码会话时漏交未完成的帧"（网页视频卡在加载），镜像 `decclose1` 已打包，待装机
 
 - **修复**：`QcomIris` 工作树 `QcomIris-pr-decode-close`，分支 `fix/vthost-close-outstanding` @ `1a355eb`，基于上游主线 `b42b99f`；镜像用的版本是 `local/fulltest-20261221` @ `5d78a21`（同一处改动，叠在 `3a17f47` 上）。`dinv` / `-dec` 先停工作线程，把剩余的异步帧按"丢弃"交回，再应答被压住的 `dfrm`，最后清理；同步帧仍以 `dfrm` 的错误结束。
 - **主机验证**：新用例在旧代码上失败（第 3 帧从未交回，和实机"in 4 out 2, 2 left"同形），修复后通过；`tools/check.sh` 全套 EXIT=0；解码部分连跑 40 次全过；三种故意改坏的版本都被抓到；镜像用的版本单独测过，旧版失败、新版通过。**Not run on hardware**。
 - **上游测试本身不稳定**：没改过的主线，`vthost_host` 连跑 25 次只过 8 次，都失败在编码器的 `sawStrideScanline` / `sawFrameRate` 检查，与本修复无关，没有处理。
 - **上游主线有新内容**：`b42b99f`（编码器开关、`VtHost` 编码、堆分配表和 `vthost_host` 测试），本次没有并入镜像。
-- **构建改为隔离副本**：开始构建时发现另一个工具正在 `UniXNU` 和 `UniXNU-sheng` 上做双系统（`UniXNU-sheng` 在 `feat/macos-hyperos-dualboot`，有未提交改动），并且共用同一输出目录。误启动的第一次构建约 35 s 后停掉，对方的成品和未提交文件核对过没有变化。之后用 APFS 克隆：源码 `local/build-decclose1/`（不入库），输出 `/Volumes/UniXNUBuild/sheng-macos27-decclose1-12g-20261224`，锁定 `chipname1` 的提交（`UniXNU cc2d2cff`、`UniXNU-sheng d076e96`、`ShengUfs d9cdb02`），只多这个修复。对方的 `796368ae`、`2fcc75f3`、`4a61857`、`b1bbf0e` 都不在里面。
+- **构建改为隔离副本**：开始构建时发现另一个工具正在 `UniXNU` 和 `UniXNU-sheng` 上做双系统（`UniXNU-sheng` 在 `feat/macos-hyperos-dualboot`，有未提交改动），并且共用同一输出目录。误启动的第一次构建约 35 s 后停掉，对方的成品和未提交文件核对过没有变化。之后源码用 APFS 克隆到 `local/build-decclose1/`（不入库），输出用全新目录 `/Volumes/UniXNUBuild/sheng-macos27-decclose1-clean-20261224`，锁定 `chipname1` 的提交（`UniXNU cc2d2cff`、`UniXNU-sheng d076e96`、`ShengUfs d9cdb02`），只多这个修复。对方的 `796368ae`、`2fcc75f3`、`4a61857`、`b1bbf0e` 都不在里面。
+- **安装包**：T7 `sharkywoa_work/macos-27-stage-decclose1-12g-20261224`，内核 `d95177222b563191`，boot-12gb `4ab779f73e3d901f`，32 个文件校验通过。回退：`chipname1` 包的 `1-Update`。
+- **和 `chipname1` 的差异核对**：启动参数 67 个完全相同；内核只多 `endSession`、`stopWorker` 和编译日期，代码多 344 字节；设备树只差随机种子；显卡附加包是重新编译的，源码相同、4422 个符号相同，文字只差编译路径。
+- **隔离构建踩过的坑**：① 不能克隆整个输出目录，内核编译缓存里有旧目录的绝对路径，会混用头文件；② `runtime` 目录必须在内置盘上（构建盘是 `noowners`，`hdiutil attach` 报 `Permission denied`），这次用 `~/Library/Caches/dc1-rt`；③ 设备树源文件下载失败时，可复用旧缓存 `tree/.cache/linux-dts`，按其中 `sources.json` 校验。
+- **上机要看**：换视频、快速关掉还在加载的 4K 视频，Chrome 不再卡在加载；内核日志里 `dinv … N left` 且 N>0 的会话后面要有对应的 `-dec`。
+- **装机验证后可删（都是本次建的）**：`local/build-decclose1/`、`/Volumes/UniXNUBuild/sheng-macos27-decclose1-12g-20261224`（失败的那次）、`/Volumes/UniXNUBuild/rt-dc1`、`~/Library/Caches/dc1-rt`。
 
 ### 0-poweroff-charger-20261223. 接着充电器关机会自动开机，直接进启动菜单（原因待一次对照确认）
 
