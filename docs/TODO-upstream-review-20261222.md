@@ -94,3 +94,24 @@
 - **待评估行动项（针对 `sheng` / SM8550）**：
   - [ ] 核对 SM8550 CDSP 固件加载 / QTEE PAS / FastRPC 与 X1E 的差异，以及 Hexagon ISA（HVX/HMX 版本）兼容性。
   - [ ] 评估 `native-cdsp` 接入现有 `UniXNU` / `UniXNU-sheng` 内核与 `aned` 用户态桥接在 macOS 27.3 上的适配成本与稳定性。
+
+## Xcode iPhone Simulator 无法启动（2026-12-23）
+
+### [ ] 模拟器 `launchd_sim` 启动即崩溃：宿主 `/usr/lib/system/libsystem_platform.dylib` 只有 arm64e，覆盖了模拟器 dyld 缓存
+- **现象**：平板 Xcode 27.3（27.3 / 25500.43.5）运行 iOS 27.3（24C64）模拟器失败；`simctl list` 中 12 台设备全部 `Shutdown`。`xcode-select -p` 指向 `/Library/Developer/CommandLineTools`，但 Xcode 内部使用自带 Developer 目录，与本问题无关。
+- **实机证据（平板时钟 PST，已换算 UTC+8）**：
+  - `~/Library/Logs/CoreSimulator/CoreSimulator.log`：20:51:48、20:52:43、20:52:49、20:54:49、20:54:53、20:55:03、20:55:18、20:55:20 共 8 次 `Unable to boot simulator session ... "Failed to start launchd_sim: could not bind to session, launchd_sim may have crashed"`（设备 `AABE731B-…` 与 iPhone 17 `82728A9D-…`）。
+  - `~/Library/Logs/DiagnosticReports/` 及 `Retired/` 共 8 份 `launchd_sim-*.ips`（20:51:46–20:55:19），全部为 `DYLD` / `Library missing`：`Library not loaded: /usr/lib/system/libsystem_platform.dylib`，`Referenced from: … libsystem_trial.dylib`；`tried: '<RuntimeRoot>/usr/lib/system/libsystem_platform.dylib' (no such file), on-disk file '/usr/lib/system/libsystem_platform.dylib' overrides dyld cache but could not be loaded (… incompatible architecture (have 'arm64e', need 'arm64, arm64'))`。崩溃报告里该路径被写作 `/Volumes/VOLUME/*/libsystem_platform.dylib`，内核 `unixnu-exit` 日志给出的是真实路径 `/usr/lib/system/libsystem_platform.dylib`。
+  - dyld 配置：`DYLD_ROOT_PATH=<RuntimeRoot>`、`DYLD_SHARED_CACHE_DIR=<RuntimeRoot>/System/Library/Caches/com.apple.dyld`。
+- **已排除**：runtime 镜像挂载正常（`/dev/disk9s1` → `/Library/Developer/CoreSimulator/Volumes/iOS_24C64`，`simdiskimaged` 在运行）；`SimLaunchHost.arm64` 能正常 `dlopen` `liblaunch_sim.dylib`；失败发生在 `launchd_sim` 的 dyld 准备阶段，尚未进入 `SpringBoard` / Metal / IOSurface。
+- **根因分析**：
+  - 平板 `/usr/lib/system/libsystem_platform.dylib` 按路径打开为 inode 13337、186368 字节、**仅 arm64e**（`libsystem_kernel.dylib` 464144 字节、`libsystem_pthread.dylib` 182016 字节同样仅 arm64e），与 `/System/Cryptexes/OS/usr/lib/system/` 下的文件是同一 inode。
+  - 同一目录 `ls -lai` 还列出另一份同名文件：`libsystem_platform.dylib` 694272 字节、`libsystem_kernel.dylib` 1856768 字节、`libsystem_pthread.dylib` 689888 字节，大小与 Mac（macOS 27.2.1）上的 universal 版本（x86_64 / arm64 / arm64e / arm64e.x1）完全一致，但按路径访问不到。
+  - 对照：Mac 上 `/usr/lib/system/libsystem_platform.dylib` 是含 arm64 slice 的 universal 文件，所以即使磁盘文件覆盖 dyld 缓存，模拟器也能加载。
+  - 相关本地改动：根卷以 `union` 挂载（`/dev/disk3s1 on / … union`）；`UniXNU/patches/xnu/zzyb-native-cryptex-os-view.patch`（`UniXNU @ f6e4012f`）把 SystemOS 的 `/usr` 以**非 union** 的 bindfs 只读绑定到 `/private/preboot/Cryptexes/OS/usr`；`/private/var/ngpu/lib` 以 union 覆盖 `/usr/lib`。推断是这些视图让 `/usr/lib/system` 的按路径查找落到了 OS cryptex 的 arm64e-only 副本上，具体是哪一层决定查找结果仍需核实。
+- **待确认（次要）**：每次启动时 AMFI 记录 `dyld_sim_shared_cache_arm64{,.01}` `is adhoc signed`，`amfid` 报 `-420 "The signature on the file is invalid"`，内核报 `AMFI: code signature validation failed`；`codesign --verify` 显示文件本身 `valid on disk`。由于 dyld 明确说磁盘文件“覆盖 dyld 缓存”，缓存本身应已被加载，暂判为非致命；若修复库架构后模拟器仍失败，再查这一项。
+- **修复方向（待实施、未验证）**：
+  - 让 `/usr/lib/system/libsystem_{platform,kernel,pthread}.dylib` 的按路径查找优先返回含 arm64 slice 的 universal 副本（例如调整 cryptex/union 视图的覆盖顺序，或在 union 上层提供 universal 副本），同时确认宿主 arm64e 进程不受影响。
+  - 或评估让模拟器进程看不到宿主磁盘副本、改用 `dyld_sim_shared_cache_arm64` 中的 arm64 版本（风险更高，需先确认 AMFI 对 adhoc 模拟器缓存的处理）。
+  - 验证：重编后在平板启动 iPhone 模拟器，确认不再生成 `launchd_sim` 崩溃报告且设备进入 `Booted`。
+- **状态**：仅完成只读诊断，未改平板、未启动/修改模拟器；尚未修复。
