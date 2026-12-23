@@ -1,6 +1,14 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新于：2026-12-23
+更新于：2026-12-24
+
+### 0-decclose1-20261224. 修复"关闭解码会话时漏交未完成的帧"（网页视频卡在加载），镜像 `decclose1` 构建中
+
+- **修复**：`QcomIris` 工作树 `QcomIris-pr-decode-close`，分支 `fix/vthost-close-outstanding` @ `1a355eb`，基于上游主线 `b42b99f`；镜像用的版本是 `local/fulltest-20261221` @ `5d78a21`（同一处改动，叠在 `3a17f47` 上）。`dinv` / `-dec` 先停工作线程，把剩余的异步帧按"丢弃"交回，再应答被压住的 `dfrm`，最后清理；同步帧仍以 `dfrm` 的错误结束。
+- **主机验证**：新用例在旧代码上失败（第 3 帧从未交回，和实机"in 4 out 2, 2 left"同形），修复后通过；`tools/check.sh` 全套 EXIT=0；解码部分连跑 40 次全过；三种故意改坏的版本都被抓到；镜像用的版本单独测过，旧版失败、新版通过。**Not run on hardware**。
+- **上游测试本身不稳定**：没改过的主线，`vthost_host` 连跑 25 次只过 8 次，都失败在编码器的 `sawStrideScanline` / `sawFrameRate` 检查，与本修复无关，没有处理。
+- **上游主线有新内容**：`b42b99f`（编码器开关、`VtHost` 编码、堆分配表和 `vthost_host` 测试），本次没有并入镜像。
+- **构建改为隔离副本**：开始构建时发现另一个工具正在 `UniXNU` 和 `UniXNU-sheng` 上做双系统（`UniXNU-sheng` 在 `feat/macos-hyperos-dualboot`，有未提交改动），并且共用同一输出目录。误启动的第一次构建约 35 s 后停掉，对方的成品和未提交文件核对过没有变化。之后用 APFS 克隆：源码 `local/build-decclose1/`（不入库），输出 `/Volumes/UniXNUBuild/sheng-macos27-decclose1-12g-20261224`，锁定 `chipname1` 的提交（`UniXNU cc2d2cff`、`UniXNU-sheng d076e96`、`ShengUfs d9cdb02`），只多这个修复。对方的 `796368ae`、`2fcc75f3`、`4a61857`、`b1bbf0e` 都不在里面。
 
 ### 0-poweroff-charger-20261223. 接着充电器关机会自动开机，直接进启动菜单（原因待一次对照确认）
 
@@ -4886,13 +4894,13 @@
      4. 手机慢动作录下闪的那一帧，放到 `video/`（已忽略），看是整帧噪点、块状还是条纹。
    - **查过上游（2026-12-23）**：第一次按 `snow`、`garbage frame`、`chrome video`、`corrupt video`、`VP9` 搜漏掉了，改按 `ANGLE`、`corruption` 搜到 `NativeMetal#90`；没有修复 PR。
 
-11. **TODO（2026-12-24 定位到代码，未修）：网页视频卡在加载，解码会话关闭时漏交未完成的帧**：
+11. **TODO（2026-12-24 已修，待上机，见 `0-decclose1-20261224`）：网页视频卡在加载，解码会话关闭时漏交未完成的帧**：
    - **现象**：Chrome 里网页正常、网络正常，视频一直加载；完全退出 Chrome 前不会恢复。
    - **现场**：Chrome 显卡进程的解码线程整段采样都停在 `VTDecompressionSessionInvalidate` → `VTDecompressionSessionWaitForAsynchronousFrames`；这个线程被占住后，后面的视频都解不了。
    - **内核日志**：卡住的是 3840x2160 HEVC 会话，关闭时 `in 4 out 2, 2 left (2 pend)`。最近约 25 min 有 26 次关闭：剩 0 帧的 24 次都正常销毁（有 `-dec`），还剩帧的 2 次（01:06、01:23）都没有销毁记录。开机后更早的 1316 次关闭都剩 0 帧。
    - **根因（`QcomIris` `3a17f47`，`kernel/VtHost.cpp`）**：处理 `dinv` 时先 `teardown()`，它直接把 `outstandingCount` 清零；随后的 `answerAllFrames()` 只回复还没应答的 `dfrm` 请求，不会把已交给解码器、还没出来的帧交回。系统的解码框架会一直等这些帧（同一文件的注释也写了这一点）。`dropOutstanding()` 能交回，但只在 `dfin` 和空闲收尾两处调用。`-dec` 路径相同。
-   - **修法（待实现）**：`dinv` / `-dec` 先停工作线程，把剩余帧按"丢弃"交回，再清理和应答；在接收消息的线程上不能等对方回复。先写会失败的主机测试。
-   - **查重**：`UniXNU/QcomIris` 的 `main` 和 `#4` 都是同样的代码，没有相关 issue。
+   - **修法**：`dinv` / `-dec` 先停工作线程，把剩余帧按"丢弃"交回，再清理和应答；在接收消息的线程上不能等对方回复。先写会失败的主机测试。
+   - **查重**：`UniXNU/QcomIris` 的 `main`（`b42b99f`）和 `#4` 都是同样的代码，没有相关 issue。
    - **临时办法**：Command+Q 完全退出 Chrome 再打开。
 ---
 
