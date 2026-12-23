@@ -110,8 +110,12 @@
   - 对照：Mac 上 `/usr/lib/system/libsystem_platform.dylib` 是含 arm64 slice 的 universal 文件，所以即使磁盘文件覆盖 dyld 缓存，模拟器也能加载。
   - 相关本地改动：根卷以 `union` 挂载（`/dev/disk3s1 on / … union`）；`UniXNU/patches/xnu/zzyb-native-cryptex-os-view.patch`（`UniXNU @ f6e4012f`）把 SystemOS 的 `/usr` 以**非 union** 的 bindfs 只读绑定到 `/private/preboot/Cryptexes/OS/usr`；`/private/var/ngpu/lib` 以 union 覆盖 `/usr/lib`。推断是这些视图让 `/usr/lib/system` 的按路径查找落到了 OS cryptex 的 arm64e-only 副本上，具体是哪一层决定查找结果仍需核实。
 - **待确认（次要）**：每次启动时 AMFI 记录 `dyld_sim_shared_cache_arm64{,.01}` `is adhoc signed`，`amfid` 报 `-420 "The signature on the file is invalid"`，内核报 `AMFI: code signature validation failed`；`codesign --verify` 显示文件本身 `valid on disk`。由于 dyld 明确说磁盘文件“覆盖 dyld 缓存”，缓存本身应已被加载，暂判为非致命；若修复库架构后模拟器仍失败，再查这一项。
-- **修复方向（待实施、未验证）**：
-  - 让 `/usr/lib/system/libsystem_{platform,kernel,pthread}.dylib` 的按路径查找优先返回含 arm64 slice 的 universal 副本（例如调整 cryptex/union 视图的覆盖顺序，或在 union 上层提供 universal 副本），同时确认宿主 arm64e 进程不受影响。
-  - 或评估让模拟器进程看不到宿主磁盘副本、改用 `dyld_sim_shared_cache_arm64` 中的 arm64 版本（风险更高，需先确认 AMFI 对 adhoc 模拟器缓存的处理）。
-  - 验证：重编后在平板启动 iPhone 模拟器，确认不再生成 `launchd_sim` 崩溃报告且设备进入 `Booted`。
-- **状态**：仅完成只读诊断，未改平板、未启动/修改模拟器；尚未修复。
+- **已确认根因与 ABI 核对（2026-12-23）**：
+  - 对比 `26C5035r` 的 `OS.raw.dmg` 与 `SystemOS.raw.dmg`：三份 dylib（`libsystem_{kernel,platform,pthread}.dylib`）的 `arm64e` slice UUID、版本号与导出符号完全一致（零差异）；`OS.raw.dmg` 为 4 架构通用版（`x86_64` / `arm64` / `arm64e` / `arm64e.x1`）并完整包含 `introspection/` 和 `wordexp-helper`，而 `SystemOS.raw.dmg` 仅含上述三份 thin `arm64e` 副本。
+  - `offline-owner-systemos-mount.patch` 将 SystemOS 以 `MNT_UNION` 挂载到 `/` 后，上层 thin `arm64e` 副本遮住了下层密封 OS 根卷的通用版。
+- **已实施通用修复（本地提交 `UniXNU @ 796368ae`，未推送、未重编未刷机）**：
+  - 新增 `profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-lower-usr-lib-system-view.patch` 并加入 `profiles/os/macos-27.3-26C5035r/patches/xnu/series`。
+  - 在 `native_owner_cache_prepare()` 挂载 SystemOS 到 `/` 前捕获下层密封 OS 根卷的 `/usr/lib/system` 目录 vnode；待 `native_owner_macos_cryptex_view`、`native_owner_macos_addon_sbin` 等启动挂载完成后，通过仅供启动期使用的 `native_bindfs_boot_lower_vp`（受 `native_bindfs_boot_mount == 2` 门控，`BINDM_INHERIT_DEVVP`）将该 vnode 以只读非 union `bindfs` 挂到 `/usr/lib/system`（消除重复目录项，同时 `/System/Cryptexes/OS/usr/lib/system` 因早已直接绑定 SystemOS `/usr` vnode 而保持不受影响）。
+- **待实机验证**：
+  - 当前 Mac 已挂载 `/Volumes/UniXNUBuild`（含 `xnu-3199e8bc` 与 `26C5035r` DMG）；需重新编译内核并刷入平板后验证 `owner Data: lower /usr/lib/system view mount 0, probe 0`、`launchd_sim` 不再崩溃、设备进入 `Booted`，以及次要项 `amfid -420`（`dyld_sim_shared_cache_arm64`）是否无害。
+- **状态**：通用内核补丁已完成并通过全序列 `git apply` 与 macOS/build 单测；尚未重编刷机实测。
