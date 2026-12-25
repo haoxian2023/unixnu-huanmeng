@@ -2,9 +2,15 @@
 
 更新于 2026-12-26
 
-### 0-dpu001-built-20261226. 修复唤醒扫出等待超时、休眠热释放预算及背光弱符号链接；`0.0.1`（`dpu-layers=1`）已构建并打包 OTA，待用户批准上机
+### 0-dpu001-built-20261226. `0.0.1`（`dpu-layers=1`）已实机 OTA 升级并启动通过首轮验收；唤醒/充电/多层待实测
 
-**全部修复通过 Codex 交叉审查 `PASS (0B/0M)`，已完成 `0.0.1` RELEASE 整核构建、离线符号审计与 Ed25519 签名 OTA 打包（`Not run on hardware`）。** 未推送远端，未触碰平板，旧 `27.3.5` 局域网服务（PID `18380`）保持未动。
+**全部修复通过 Codex 交叉审查 `PASS (0B/0M)`，已完成 `0.0.1` RELEASE 整核构建、离线审计、Ed25519 签名 OTA 打包，并已实机完成 `27.3.5 → 0.0.1 (dpu-layers=1)` OTA 升级与首轮启动验收（`On hardware`）。** 唤醒快照/热释放/方案 B/语义哈希跨版稳定性仍待触发实测；未 push。局域网 `0.0.1-private-full` 服务（PID `69638`，端口 `18733`）运行中，旧 `27.3.5` 服务（PID `18380`）已停。
+
+- **实机首轮验收（`On hardware`，`uptime 3 min`，`sleeps=0`，电池 78% 放电中）**：
+  - **OTA 与回退备份（PASS）**：`UniXNU Updater.app`（`epoch` 版，位于 `~/Downloads/UniXNU Updater.app`）于 `03:20:54` 写入 `0.0.1`（`version_epoch=1`、`base_os="macOS 27.3 (26C5035r)"`、`previous_version="27.3.5"`），`ota-state.json` `phase="complete"`、`schema_version=2`，全部 8 个文件 SHA-256 与清单一致，`scratch-data.img` 未改（`39f9ad3f...`），`Payloads.prev/` 保留完整 gzip 备份（`298/508 MiB`、`210 MiB` 可用）；`--check` 签名验证通过并提示已是最新版本。
+  - **内核与启动参数（PASS）**：`Darwin 25.5.0 Sat Dec 26 03:01:10 +08 2026`，`kern.bootargs` **992 B**（含 `dpu-layers=1`、`gpu-acd=1`、`gpu-ifpc=1`、`dp=3` 唯一、无 `data-reset=`）；省电 sysctl 全开（`psci_idle=4`、`disp_standby=3`、`ufs_ah8=15`、`wifi_aspm=1`）。
+  - **DPU9 `dpu-layers=1` 与图形基线（PASS）**：`IOMFBNumLayers.MaxNumLayers=1`；`[dpu9 layers] present=0/1510/0/0/0 latched=0/1510/0/0/0`；`uerr=0`、`i1=0 i2=0`、`latch>50ms=0`（max `8388 us` / mean `5571 us`）、`waits>=250ms=0`、`not_ready=0`、`mfb c2 err=0x0`；`[gpu ifpc] en=1 active=1 ffail=0 irqto=0`、`[gpu acd] gmu=1 rc=0 ok=1`、`[obs3 ws] sub=1775/1775/1775 inc=0`；`[disp standby] req=3 mode=3 st=3 rdy=1`、`[backlight bl_en] gate=1 mask=0x3`。
+  - **待触发实测项**：① `icon-cache-build` 本次于 `03:21` 按预期一次性迁移重写（`runs=1 exit=0`），需下次同驱动/AIR 缓存重编或 OTA 验证不再重写；② 插电合盖睡眠 → 唤醒 → 解锁（检验唤醒快照、`[gpu scanout wait timeout]` 与整屏黑闪、`sleep thermal release` `700/150 ms` + `res/amb/rb_c` 及 `v=none`）；③ 插电亮屏观察方案 B 充电阈值与功率；④ `[cpu psci] mode=4 ready=1 att=0 pd=0` 仍与 `27.3.5` 相同未进入；⑤ 单层稳定后再依次测 `dpu-layers=2` 与 `4`。
 
 **新增本地提交（均为本地提交，未 push，零 AI 署名）**
 
