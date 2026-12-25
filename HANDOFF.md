@@ -2,6 +2,39 @@
 
 更新于 2026-12-26
 
+### 0-sync002-built-20261226. `0.0.2`（`sync-20261226/`，含上游合入 + IFPC OOB 接入 + DP 一线通修复）已完成 Codex `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
+
+**5 个仓库全部通过独立 `gpt-6.3-astra` xhigh Codex 交叉审查 `VERDICT: PASS (0B/0M)`，已完成 `0.0.2` RELEASE 整核构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线符号/清单审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.2-private-full/`）。** `0.0.2` 尚未切换局域网 OTA 服务（PID `69638` 仍服务 `0.0.1`），也未上机刷入（`Not run on hardware`）。`dpu-feat-int-20261225/`（`0.0.1` 基线）保持未动用于回退。WSL 7 仓镜像已通过 `bash scripts/wsl-ci/wsl-ci.sh sync-repos` 同步恢复成功。
+
+- **实机 `0.0.1` DP 一线通只读诊断（`On hardware`，2026-12-26 04:01–04:08）**：
+  - 硬件：USB-C 转 HDMI 拓展坞（充电与 U 盘正常，`role: r=20202 host_act=1`；显示器 `SKY F27G67Q Pro` EDID `384 B` 读出正常），外接屏黑屏「无信号」。
+  - `kern.unixnu_dp_status` 连续 39 次 `PAN`（`alt=33 -> 72`）期间，`aux ok=71` 冻结、`trained=0`、`dpu active=1 frames=9023 -> 32375`、`vblanks=1`、`ext conn=1 2560x1440@60 val=0/1(r1) vsync=0 hp=1`；CoreGraphics 在线显示 `did=2 2560x1440@144.00`。
+  - 根因（非 `#290` `SET_UOR(DFP)`）：① `dpDpuStopLocked()` 停止 `CTL1` 漏写 `CTL_PERIPH_FLUSH`（`CTL1+0x128 = 1u`）与 `SHENG_DPU_FLUSH_PERIPH`（`1u << 30`），导致 `dpuStopping=true`、`quiescePending=true` 与 `INTF_0` 持续运行，`dpWorker` 死循环忽略后续热插拔；② `ShengExternalDisplay::dpHotplugCallback(false)` 检查 `sheng_dp_hotplug_current(ctx, generation)`，导致并发新事件递增 `generation` 后跳过 `disconnectOnGate()`。
+  - `0.0.2` 已合入最小修复并保留 `sheng_dp_pipe_host` DMA4/5 静默释放安全契约，且在 `kern.unixnu_dp_status` 追加只读诊断行 `dbg ctl1=%x/%x/%x i0=%x/%x q=%u/%u/%u/%u/%u`（仅在 `dpuActive && mdss.va && !systemSleeping && pixelClkOn` 时读寄存器）。
+
+**`sync-20261226/` 合并提交与交叉审查（均在 `feat/sync-20261226`，本地提交，未 push，零 AI 署名）**
+
+| 仓库 | HEAD | 内容 | Codex 终审 |
+| --- | --- | --- | --- |
+| `sync-20261226/Adreno740` | `f1a3350b53eb` | `2cb852e`（上游 `#41`–`#45` + 唤醒扫出等待）+ `fix(gpu)`: `preempt_dead_` 阻断 `driveSwitch`/`completeSwitch`/`preemptIrq`（保留 `armed_` 防 `forgetVm` 提前换表）；`UBW0` 严格 4 字节、`UBW4` 走 `clear_ubwc_surface` 且 `UBW0`/`freeBo` 立即清本地元数据；更新 `test_hybrid_16k_4k.cpp` | **PASS (0B/0M)** |
+| `sync-20261226/GopFramebuffer` | `d4718e862963` | `cb34a8b` + 上游 `#28`–`#30`（合并 `armVblankFor` 等）+ `fix(multilayer)`: 淘汰/停机前清 `slotAnchors`；`mlRemoveValidated`/失败退回/取消路径强制重建预测；跳过 `terminalFailure`；不可变 `planId` + `valEpoch`（含队列取消/能力刷新/head 插入）+ `useNext` 基准 + 校验目标槽位/排除项并保留 `cb34a8b` 无锁淘汰契约 | **PASS (0B/0M)** |
+| `sync-20261226/NativeMetal` | `737099903b49` | `2fae0f5` + 上游 `#111`/`#114`/`#115` + `fix(cache)`: 父目录 `access()` 预检限制在 `!TARGET_OS_OSX`，保留 macOS 实际探测 | **PASS (0B/0M)** |
+| `sync-20261226/UniXNU` | `ea5c9467c1eb` | `8eb94450` + SecureToken LaunchDaemon、`#435`、额外 ADT、arm64 单测跳过 + `fix(macos-27)`: 修正 `#435` `rootvnode-union-refcount.patch` 引起的 `macos-lower-usr-lib-system-view.patch` 2 行上下文偏移 | **PASS (0B/0M)** |
+| `sync-20261226/UniXNU-sheng` | `79c001741d44` | `e59db3b`（已回退依赖外部 `QcomUcsi.h` 的 `#290`）+ `fix(dp)`: `CTL_PERIPH_FLUSH`、`sheng_dp_hotplug_owner`、`dbg ctl1/i0` 行；`fix(gpu)`: 强符号 companion-only `native_adreno_clear_ubwc_by_anchor`、引用计数板级 IFPC OOB 回调、`raw_readers` `SEQ_CST` Dekker 排空与 `gIfpcDrainCall`、诊断快照 OOB 保护、`g[2]=101` 启动确认、粘性 `kIfpcFlagNoActivate`、移除未用 `ringMmioGuarded` | **PASS (0B/0M)** |
+
+- 注：`sync-20261226/UniXNU-sm8550-common` 复用 `e19e322`；`uefi-sheng @ 259f92d7` 上游无新提交。`ChargeHostRole` 未跟踪 `ucsiSend` 为 `e59db3b` 既有行为，按原状保留。
+- **主机验证（均已通过；`Not run on hardware`）**：
+  - `GopFramebuffer`：`check-full-compile`（iOS/macOS `-Wall -Wextra -Werror`）、`check-multilayer`（iOS/macOS ASan/UBSan，含 `test 13` 与 `R4-M8`）、`check-backend-flip-busy`、`check-scaled-swap`、`check-color-matrix`、`check-console-handoff`、`check-fence-wait`。
+  - `Adreno740`：`test_scanout_wait`（`-O2 -DNDEBUG` ASan/UBSan）。
+  - `UniXNU-sheng`：`charge-thermal`（529,881 workloop / 945 FastRPC / 1,075 CT）、`battery-host`（16,762，回退 `#290` 前已通过）、`charger-auth`、`dpu9-backend`、`sheng-dp-pipe`（26,251）、`sheng-dp`（302 C / 302 C++）、`display-standby`（416 C / 1,173 C++）、`legacy-display-abi`（483 槽 / 219 绑定 / 195 导入）、`gpu_ifpc_host`（470 ASan/UBSan `-Werror`）、`log-formats`（171）。
+- **`0.0.2` 构建、离线审计与 OTA 打包（`BUILD_RC=0`，`Not run on hardware`）**：
+  - 输出：`/Volumes/UniXNUBuild/sheng-macos27-merged-20261226-sync002`（日志 `release-build-sync002-r8.log`，运行库克隆 `~/Library/Caches/merged-20261226-sync002-rt`；构建期临时拷入的 9 个本机策略文件已 `git checkout` 还原，`sync-20261226/UniXNU-sheng` 干净）。
+  - `boot.img`：`91,549,696 B`（`e89b44e59fcb9e54d9e242d6cd862f487352105fbb719acc214b871b58be7b47`，`SHENG_RAM_GB=12`）；`payload.img`：`268,435,456 B`（`42132d6008f4accc445c1e3cd48880a86d5e5cb50be33de843c553bdd3eea9f5`）；`kernel.macho`：`147,292,160 B`（`65d06791b230a3208241772e96cd3942f6e5a31047de68f88fb9c7e15a8ac12b`）；`data_ramdisk_sha256`：`39f9ad3f...`（同 `0.0.1`）；`trust_cache_sha256`：`4e4fe81c...`；`gpu_addon_sha256`：`434c435c...`。
+  - `payload.json` / `unixnu.toml`：`default=xnu`，`kernel_args` **992 B ≤ 1000 B**，`dp=3` 唯一，`dpu-layers=1`，`gpu-acd=1`，`gpu-ifpc=1`，默认项无 `data-reset=`。
+  - `kernel.macho` 符号与字符串：`external _NativeAdrenoGpuContextSetOobHooks`、强 `_native_adreno_clear_ubwc_by_anchor` / `_native_adreno_clear_ubwc_surface` / `_native_adreno_display_wake_info` / `_sheng_dp_hotplug_owner` / `_sheng_display_standby_mmio_ready`、3 个 `weak external` 背光默认桩；含 `dbg ctl1=%x/%x/%x i0=%x/%x q=%u/%u/%u/%u/%u` 与 `[gpu scanout wait timeout] ... wake_state=%u wake_gen=%u`；`build-boot-runtime.py` 含 `org.unixnu.securetoken-disable`（L422/805）与语义化图标缓存哈希（L313）。
+  - OTA：`ota-system/releases/0.0.2-private-full/`（`version=0.0.2`、`version_epoch=1`、`mode=private-full`、`ota-0.0.2.tar.gz` `74,572,243 B` sha256 `a4ea76f3de7ddb0d78ab73b8535b0bdf77fb286d30d6a7746428b2b2ceb18b3f`、`manifest.json` sha256 `fe5bee84...`），`ota-publish.py verify` Ed25519 签名与 SHA-256 自检通过。
+- **下一步（待用户授权）**：切换局域网 OTA 服务至 `0.0.2-private-full`（或保留 `0.0.1` 并行）并在平板升级实测 `0.0.2`——重点抓 `kern.unixnu_dp_status` 中的 `dbg ctl1=... i0=... q=...`、`vblanks`、`ext conn` 及外接 HDMI 一线通画面，另复测睡眠唤醒、充电方案 B 与 `icon-cache-build` 跨版稳定性。
+
 ### 0-dpu001-built-20261226. `0.0.1`（`dpu-layers=1`）已实机 OTA 升级并启动通过首轮验收；唤醒/充电/多层待实测
 
 **全部修复通过 Codex 交叉审查 `PASS (0B/0M)`，已完成 `0.0.1` RELEASE 整核构建、离线审计、Ed25519 签名 OTA 打包，并已实机完成 `27.3.5 → 0.0.1 (dpu-layers=1)` OTA 升级与首轮启动验收（`On hardware`）。** 唤醒快照/热释放/方案 B/语义哈希跨版稳定性仍待触发实测；未 push。局域网 `0.0.1-private-full` 服务（PID `69638`，端口 `18733`）运行中，旧 `27.3.5` 服务（PID `18380`）已停。
