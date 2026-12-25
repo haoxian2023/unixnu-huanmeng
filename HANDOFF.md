@@ -6,6 +6,12 @@
 
 **全部修复通过 Codex 交叉审查 `PASS (0B/0M)`，已完成 `0.0.1` RELEASE 整核构建、离线审计、Ed25519 签名 OTA 打包，并已实机完成 `27.3.5 → 0.0.1 (dpu-layers=1)` OTA 升级与首轮启动验收（`On hardware`）。** 唤醒快照/热释放/方案 B/语义哈希跨版稳定性仍待触发实测；未 push。局域网 `0.0.1-private-full` 服务（PID `69638`，端口 `18733`）运行中，旧 `27.3.5` 服务（PID `18380`）已停。
 
+- **已提上游 PR（2026-12-26，均过 `./scripts/pr-ci-gate.sh --fetch` 本地 + WSL Docker CI 门禁，零 AI 署名）**：
+  - [`UniXNU/UniXNU#444`](https://github.com/UniXNU/UniXNU/pull/444)（`UniXNU-pr-icon-cache-semantic-hash` · `fix/icon-cache-semantic-hash` @ `ab29b752`）：语义化图标缓存哈希修复（WSL `hygiene`、`unixnu-core-host` PASS）。
+  - [`UniXNU/Adreno740#46`](https://github.com/UniXNU/Adreno740/pull/46)（`Adreno740-pr-wake-scanout-wait` · `fix/wake-scanout-wait` @ `2cb852e`）：异步唤醒扫出等待协调（`test_scanout_wait` ASan/UBSan + WSL `hygiene` PASS；与 `LLM-Docs#17` 互链）。
+  - [`UniXNU/UniXNU-sheng#319`](https://github.com/UniXNU/UniXNU-sheng/pull/319)（`UniXNU-sheng-pr-charge-thermal-vnone` · `fix/charge-thermal-v-none` @ `42832dd`）：`charge-thermal` 无效温度打印 `v=none`（`porting-record` 19 项 + WSL `hygiene`、`unixnu-sheng-porting-record`、`unixnu-sheng-host` PASS）。
+  - [`UniXNU/LLM-Docs#17`](https://github.com/UniXNU/LLM-Docs/pull/17)（`LLM-Docs-pr-wake-scanout-sync` · `docs/wake-scanout-sync` @ `2deee4f`）：配套 GPU 文档 PR（中英双语，WSL `hygiene` PASS）。
+  - 注：第 4 轮门禁后 WSL 还原遇 GitHub 临时 TLS 断流，WSL 镜像中 `LLM-Docs` 暂留 `2deee4f`，网络恢复后需补跑 `bash scripts/wsl-ci/wsl-ci.sh sync-repos`。
 - **实机首轮验收（`On hardware`，`uptime 3 min`，`sleeps=0`，电池 78% 放电中）**：
   - **OTA 与回退备份（PASS）**：`UniXNU Updater.app`（`epoch` 版，位于 `~/Downloads/UniXNU Updater.app`）于 `03:20:54` 写入 `0.0.1`（`version_epoch=1`、`base_os="macOS 27.3 (26C5035r)"`、`previous_version="27.3.5"`），`ota-state.json` `phase="complete"`、`schema_version=2`，全部 8 个文件 SHA-256 与清单一致，`scratch-data.img` 未改（`39f9ad3f...`），`Payloads.prev/` 保留完整 gzip 备份（`298/508 MiB`、`210 MiB` 可用）；`--check` 签名验证通过并提示已是最新版本。
   - **内核与启动参数（PASS）**：`Darwin 25.5.0 Sat Dec 26 03:01:10 +08 2026`，`kern.bootargs` **992 B**（含 `dpu-layers=1`、`gpu-acd=1`、`gpu-ifpc=1`、`dp=3` 唯一、无 `data-reset=`）；省电 sysctl 全开（`psci_idle=4`、`disp_standby=3`、`ufs_ah8=15`、`wifi_aspm=1`）。
