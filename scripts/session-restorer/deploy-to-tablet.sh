@@ -106,9 +106,7 @@ if [ "$ACTION" = "uninstall" ]; then
         launchctl bootout \"gui/\${UID_NUM}/${LABEL}\" 2>/dev/null || true
         rm -f \"\$HOME/${REMOTE_PLIST_REL}\" \"\$HOME/${REMOTE_BIN_REL}\"
 
-        # Restore stock macOS TAL user defaults
-        defaults delete com.apple.loginwindow TALBlockSavingAndLaunch 2>/dev/null || true
-        defaults delete com.apple.loginwindow TALLogoutSavesState 2>/dev/null || true
+        # Restore stock macOS TAL user defaults only when a backup record exists
         if [ -f \"\$HOME/${REMOTE_BACKUP_REL}\" ]; then
             while IFS='=' read -r k v; do
                 case \"\$k\" in
@@ -117,13 +115,19 @@ if [ "$ACTION" = "uninstall" ]; then
                             defaults write com.apple.loginwindow \"\$k\" -bool true
                         elif [ \"\$v\" = '0' ] || [ \"\$v\" = 'false' ]; then
                             defaults write com.apple.loginwindow \"\$k\" -bool false
+                        elif [ \"\$v\" = '__UNSET__' ]; then
+                            if defaults read com.apple.loginwindow \"\$k\" >/dev/null 2>&1; then
+                                defaults delete com.apple.loginwindow \"\$k\"
+                            fi
                         fi
                         ;;
                 esac
             done < \"\$HOME/${REMOTE_BACKUP_REL}\"
             rm -f \"\$HOME/${REMOTE_BACKUP_REL}\"
+            echo 'Uninstalled ${LABEL} and restored backed-up macOS TAL preferences.'
+        else
+            echo 'Uninstalled ${LABEL}; no TAL backup file found, leaving com.apple.loginwindow preferences untouched.'
         fi
-        echo 'Uninstalled ${LABEL} and restored stock macOS TAL preferences.'
     "
     run_ssh
     exit 0
@@ -199,19 +203,18 @@ REMOTE_CMD="
     # Verify binary runs cleanly and capture currently open GUI apps BEFORE changing TAL defaults
     \"\$HOME/${REMOTE_BIN_REL}\" --capture-now
 
-    # Back up prior TAL user keys once before overriding
+    # Back up prior TAL user key once before overriding
     if [ ! -f \"\$HOME/${REMOTE_BACKUP_REL}\" ]; then
         {
             v1=\$(defaults read com.apple.loginwindow TALBlockSavingAndLaunch 2>/dev/null || echo '__UNSET__')
-            v2=\$(defaults read com.apple.loginwindow TALLogoutSavesState 2>/dev/null || echo '__UNSET__')
             printf 'TALBlockSavingAndLaunch=%s\n' \"\$v1\"
-            printf 'TALLogoutSavesState=%s\n' \"\$v2\"
         } > \"\$HOME/${REMOTE_BACKUP_REL}\"
     fi
 
-    # Disable concurrent native loginwindow TAL relaunch (keeps per-app saved window state intact)
+    # Disable concurrent native loginwindow TAL relaunch (keeps per-app saved window state intact).
+    # Leave TALLogoutSavesState untouched so the user's Reopen windows when logging in choice
+    # continues to control whether the session restorer relaunches apps on the next login.
     defaults write com.apple.loginwindow TALBlockSavingAndLaunch -bool true
-    defaults write com.apple.loginwindow TALLogoutSavesState -bool false
 
     launchctl bootstrap \"gui/\${UID_NUM}\" \"\$HOME/${REMOTE_PLIST_REL}\"
 

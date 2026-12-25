@@ -39,6 +39,22 @@ def main() -> None:
         res = run([str(core_bin)], capture=True)
         print(res.stdout.strip())
 
+        # 1b. Compile & run CoreFoundation TAL preference precedence unit tests under ASan + UBSan
+        tal_bin = work / "session_restore_tal_prefs_host"
+        run([
+            "xcrun", "--sdk", "macosx", "clang",
+            "-std=c11",
+            "-O1", "-g",
+            "-Wall", "-Wextra", "-Werror",
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=all",
+            "-framework", "CoreFoundation",
+            str(HERE / "tests/session_restore_tal_prefs_host.c"),
+            "-o", str(tal_bin),
+        ])
+        tal_res = run([str(tal_bin)], capture=True)
+        print(tal_res.stdout.strip())
+
         # 2. Validate LaunchAgent plist template and deploy script syntax
         plist_path = HERE / "org.unixnu.sheng-session-restorer.plist"
         run(["plutil", "-lint", str(plist_path)])
@@ -48,6 +64,52 @@ def main() -> None:
         assert pl["LimitLoadToSessionType"] == "Aqua", pl
         assert pl["RunAtLoad"] is True, pl
         run(["sh", "-n", str(HERE / "deploy-to-tablet.sh")])
+        # Verify every REMOTE_CMD="..." assignment parses cleanly without stray unescaped quotes
+        deploy_src = (HERE / "deploy-to-tablet.sh").read_text(encoding="utf-8")
+        marker = 'REMOTE_CMD="'
+        pos = 0
+        rcmd_count = 0
+        while True:
+            idx = deploy_src.find(marker, pos)
+            if idx == -1:
+                break
+            # Find closing line containing a standalone quote (end of double-quoted block)
+            line_start = deploy_src.rfind("\n", 0, idx) + 1
+            if deploy_src[line_start:idx].strip():
+                pos = idx + len(marker)
+                continue
+            # Scan forward respecting backslash escapes to find the first unescaped quote
+            i = idx + len(marker)
+            while i < len(deploy_src):
+                if deploy_src[i] == "\\":
+                    i += 2
+                    continue
+                if deploy_src[i] == '"':
+                    break
+                i += 1
+            if i >= len(deploy_src):
+                raise SystemExit("unterminated REMOTE_CMD double-quoted string in deploy-to-tablet.sh")
+            # Ensure the closing quote is followed immediately by a newline (not unquoted tokens)
+            rest = deploy_src[i + 1:].split("\n", 1)[0]
+            if rest.strip():
+                raise SystemExit(f"unexpected unescaped quote inside REMOTE_CMD: {rest!r}")
+            snippet = deploy_src[idx:i + 1]
+            setup = (
+                "set -eu\n"
+                "LABEL=org.unixnu.sheng-session-restorer\n"
+                "REMOTE_BIN_REL=bin/sr\n"
+                "REMOTE_PLIST_REL=Library/LaunchAgents/sr.plist\n"
+                "REMOTE_BACKUP_REL=backup.txt\n"
+                f"{snippet}\n"
+                'printf "%s\\n" "$REMOTE_CMD"\n'
+            )
+            expanded = subprocess.check_output(["sh", "-c", setup], text=True)
+            subprocess.run(["sh", "-n"], input=expanded, text=True, check=True)
+            rcmd_count += 1
+            pos = i + 1
+        if rcmd_count < 3:
+            raise SystemExit(f"expected at least 3 REMOTE_CMD blocks in deploy-to-tablet.sh, got {rcmd_count}")
+        print(f"deploy-to-tablet.sh REMOTE_CMD parse check: PASS ({rcmd_count} blocks)")
 
         # 3. Compile tablet target binary (arm64e-apple-macos27.0, -Wl,-no_inits, 4 KiB pagesize codesign)
         tablet_bin = work / "sheng-session-restorer-arm64e"

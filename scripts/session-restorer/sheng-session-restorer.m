@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include "SessionRestoreCore.h"
+#include "SessionRestoreTalPrefs.h"
 
 static const char kSubsystem[] = "org.unixnu.session-restore";
 static NSString *const kDefaultLogPath = @"/tmp/sheng-session-restore.log";
@@ -565,6 +566,32 @@ static bool sr_save_state(NSString *path,
         return false;
     }
     return [data writeToFile:path options:NSDataWritingAtomic error:nil] ? true : false;
+}
+
+static bool sr_read_loginwindow_bool(CFStringRef key, bool *out_found, SrLogger *lg) {
+    CFStringRef domain = CFSTR("com.apple.loginwindow");
+    if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost) && lg) {
+        sr_logf(lg, "TAL_PREF_SYNC_WARN key=%s host=current", [(__bridge NSString *)key UTF8String]);
+    }
+    if (!CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) && lg) {
+        sr_logf(lg, "TAL_PREF_SYNC_WARN key=%s host=any", [(__bridge NSString *)key UTF8String]);
+    }
+    return sr_read_domain_bool_with_copy(CFPreferencesCopyValue, domain, key, out_found);
+}
+
+static bool sr_tal_reopen_allowed(SrLogger *lg) {
+    bool hasSaves = false;
+    bool saves = sr_read_loginwindow_bool(CFSTR("TALLogoutSavesState"), &hasSaves, lg);
+    bool hasRelaunch = false;
+    bool relaunch = sr_read_loginwindow_bool(CFSTR("LoginwindowLaunchesRelaunchApps"), &hasRelaunch, lg);
+    bool allow = sr_tal_allows_restore(hasSaves, saves, hasRelaunch, relaunch);
+    if (lg) {
+        sr_logf(lg, "TAL_PREF saves_state=%s relaunch_apps=%s allow=%d",
+                hasSaves ? (saves ? "1" : "0") : "unset",
+                hasRelaunch ? (relaunch ? "1" : "0") : "unset",
+                allow ? 1 : 0);
+    }
+    return allow;
 }
 
 static bool sr_sync_user_tal_handoff(bool wantEnabled,
@@ -1553,6 +1580,7 @@ static NSString *sr_run_serial_restore(SrMruList *mru,
                      logger:(SrLogger *)lg;
 - (void)mergeTelemetryFromMru:(const SrMruList *)updated;
 - (void)startObserving;
+- (BOOL)startObservingReconcileLive:(BOOL)reconcileLive;
 - (void)handleShutdownSignal:(const char *)reason;
 @end
 
@@ -1672,15 +1700,10 @@ static NSString *sr_run_serial_restore(SrMruList *mru,
 }
 
 - (void)startObserving {
-    /* Merge any currently running regular apps (e.g. opened manually during restore) without
-     * rotating the last restored app to MRU #1 or dropping saved MRU entries. */
-    NSArray<NSRunningApplication *> *running = [[NSWorkspace sharedWorkspace] runningApplications];
-    for (NSRunningApplication *app in running) {
-        if (!app.isTerminated && app.activationPolicy == NSApplicationActivationPolicyRegular) {
-            [self recordApp:app touchFront:NO];
-        }
-    }
+    (void)[self startObservingReconcileLive:NO];
+}
 
+- (BOOL)startObservingReconcileLive:(BOOL)reconcileLive {
     NSNotificationCenter *nc = [[NSWorkspace sharedWorkspace] notificationCenter];
     [nc addObserver:self
            selector:@selector(onAppActivated:)
@@ -1698,6 +1721,32 @@ static NSString *sr_run_serial_restore(SrMruList *mru,
            selector:@selector(onWillPowerOff:)
                name:NSWorkspaceWillPowerOffNotification
              object:nil];
+
+    if (reconcileLive) {
+        /* Drop apps that exited between explicit-skip capture and observer registration. */
+        __block BOOL savedOk = NO;
+        dispatch_sync(_stateQueue, ^{
+            if (self->_shuttingDown) {
+                return;
+            }
+            size_t liveCount = sr_capture_running_into_mru(&self->_mru, &self->_lists);
+            savedOk = sr_save_mru_file(self->_paths.mruPath, &self->_mru) ? YES : NO;
+            if (!savedOk) {
+                sr_logf(self->_lg, "SKIP_RESTORE_RECONCILE_WARN save_failed=1 live_apps=%zu", liveCount);
+            }
+        });
+        return savedOk;
+    } else {
+        /* Merge any currently running regular apps (e.g. opened manually during restore) without
+         * rotating the last restored app to MRU #1 or dropping saved MRU entries. */
+        NSArray<NSRunningApplication *> *running = [[NSWorkspace sharedWorkspace] runningApplications];
+        for (NSRunningApplication *app in running) {
+            if (!app.isTerminated && app.activationPolicy == NSApplicationActivationPolicyRegular) {
+                [self recordApp:app touchFront:NO];
+            }
+        }
+        return YES;
+    }
 }
 
 - (void)recordApp:(NSRunningApplication *)app touchFront:(BOOL)touchFront {
@@ -2058,24 +2107,38 @@ int main(int argc, const char *argv[]) {
             }
         }
 
-        if (!hadMruFile) {
-            size_t seeded = sr_seed_mru_from_byhost_tal(&mru, &lists, &lg);
-            if (seeded > 0) {
-                sr_save_mru_file(paths.mruPath, &mru);
-            }
-        }
-
         NSString *bootUUID = sr_read_boot_session_uuid();
         NSString *sessionKey = sr_read_login_session_key();
         NSString *lastKey = [state[@"LastRestoredSessionKey"] isKindOfClass:[NSString class]]
                                 ? state[@"LastRestoredSessionKey"]
                                 : @"";
         bool sameSession = (lastKey.length > 0) && [sessionKey isEqualToString:lastKey];
-        bool shouldRestore = forceRestore || !sameSession;
+        bool talAllowsRestore = (forceRestore || sameSession) ? true : sr_tal_reopen_allowed(&lg);
+        bool explicitSkip = (!forceRestore && !sameSession && !talAllowsRestore);
+        bool shouldRestore = forceRestore || (!sameSession && talAllowsRestore);
 
-        sr_logf(&lg, "START pid=%d session=%s mode=%s should_restore=%d force=%d saved_mru=%zu",
+        if (explicitSkip) {
+            /* Discard unlaunched prior-session apps so a later checked login
+             * only restores apps actually running in this session. Defer
+             * committing LastRestoredSessionKey until after observer
+             * registration completes live reconciliation and saves MRU. */
+            size_t liveCount = sr_capture_running_into_mru(&mru, &lists);
+            bool mruSaved = sr_save_mru_file(paths.mruPath, &mru);
+            if (!mruSaved) {
+                sr_logf(&lg, "SKIP_RESTORE_RESET_MRU_WARN save_failed=1");
+            }
+            sr_logf(&lg, "SKIP_RESTORE reason=user_disabled_reopen_windows live_apps=%zu mru_saved=%d",
+                    liveCount, mruSaved ? 1 : 0);
+        } else if (!hadMruFile && shouldRestore) {
+            size_t seeded = sr_seed_mru_from_byhost_tal(&mru, &lists, &lg);
+            if (seeded > 0) {
+                sr_save_mru_file(paths.mruPath, &mru);
+            }
+        }
+
+        sr_logf(&lg, "START pid=%d session=%s mode=%s should_restore=%d tal_allow=%d force=%d saved_mru=%zu",
                 getpid(), [sessionKey UTF8String], sr_routing_mode_name(cfg.routing_mode),
-                shouldRestore ? 1 : 0, forceRestore ? 1 : 0, mru.count);
+                shouldRestore ? 1 : 0, talAllowsRestore ? 1 : 0, forceRestore ? 1 : 0, mru.count);
 
         NSApplication *nsApp = [NSApplication sharedApplication];
         [nsApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -2141,13 +2204,22 @@ int main(int argc, const char *argv[]) {
                         sr_logf(lgPtr, "RESTORE_COMPLETE %s", [summary UTF8String]);
                         [observer mergeTelemetryFromMru:&workingMru];
                     }
-                } else {
+                } else if (!explicitSkip) {
                     sr_logf(lgPtr, "SKIP_RESTORE reason=already_restored_this_session");
                 }
 
                 if (!g_stop_requested) {
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        [observer startObserving];
+                        if (g_stop_requested) {
+                            return;
+                        }
+                        BOOL mruOk = [observer startObservingReconcileLive:(explicitSkip ? YES : NO)];
+                        if (explicitSkip && mruOk && !g_stop_requested) {
+                            if (!sr_save_state(paths.statePath, bootUUID, sessionKey,
+                                               @"skipped_user_disabled_reopen", managedTalFlag)) {
+                                sr_logf(lgPtr, "SKIP_RESTORE_SAVE_STATE_WARN save_failed=1");
+                            }
+                        }
                         sr_logf(lgPtr, "OBSERVER_ACTIVE mode=event_driven_zero_poll");
                     });
                 }

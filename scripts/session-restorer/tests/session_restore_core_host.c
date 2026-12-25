@@ -465,6 +465,20 @@ static void test_lightweight_first_dynamic_routing(void) {
     CHECK(strcmp(routed[2].entry.bundle_id, "com.kingsoft.wpsoffice.mac") == 0);
 }
 
+static void test_tal_allows_restore(void) {
+    /* Explicit TALLogoutSavesState wins over LoginwindowLaunchesRelaunchApps. */
+    CHECK(sr_tal_allows_restore(true, false, true, true) == false);
+    CHECK(sr_tal_allows_restore(true, false, true, false) == false);
+    CHECK(sr_tal_allows_restore(true, false, false, false) == false);
+    CHECK(sr_tal_allows_restore(true, true, true, false) == true);
+    CHECK(sr_tal_allows_restore(true, true, true, true) == true);
+    CHECK(sr_tal_allows_restore(true, true, false, false) == true);
+    /* Fallback when TALLogoutSavesState is absent. */
+    CHECK(sr_tal_allows_restore(false, false, true, false) == false);
+    CHECK(sr_tal_allows_restore(false, false, true, true) == true);
+    CHECK(sr_tal_allows_restore(false, false, false, false) == true);
+}
+
 int main(void) {
     test_default_config_and_sanitize();
     test_mem_pressure_bitmask_mapping();
@@ -476,6 +490,7 @@ int main(void) {
     test_excluded_bundles_and_mru_queue_cap_6();
     test_pending_removals_preserve_workspace_on_shutdown();
     test_lightweight_first_dynamic_routing();
+    test_tal_allows_restore();
 
     if (g_failures != 0) {
         fprintf(stderr, "session_restore_core_host: %d failure(s) out of %d checks\n",

@@ -1159,6 +1159,24 @@ static inline bool sr_pending_flush_due(SrPendingRemovals *p,
     return changed;
 }
 
+static inline bool sr_tal_allows_restore(bool has_saves_state,
+                                         bool saves_state,
+                                         bool has_relaunch_apps,
+                                         bool relaunch_apps) {
+    /*
+     * Honor macOS "Reopen windows when logging in" checkbox recorded in
+     * com.apple.loginwindow. TALLogoutSavesState takes priority when present
+     * (even when TALBlockSavingAndLaunch=1 sets LoginwindowLaunchesRelaunchApps=0).
+     */
+    if (has_saves_state) {
+        return saves_state;
+    }
+    if (has_relaunch_apps) {
+        return relaunch_apps;
+    }
+    return true;
+}
+
 #ifdef __cplusplus
 }
 #endif
