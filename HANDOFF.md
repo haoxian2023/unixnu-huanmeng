@@ -1,6 +1,29 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新于：2026-12-24
+更新于 2026-12-25
+
+### 0-dpu-merge-20261225. GPU-05 接入 27.3.5 的三批合并方案
+
+**接手先做第二批的四项缓冲回归。** 在独立集成分支以 `pwr2735-r2` 的实际输入为底，保留单层对照。第一批仅在隔离快照试合并通过，尚未合入主线。原版 27.3.5 发布构建已成功，DPU 集成版尚未构建整核、打包或上机。27.3.6 建议先验收双层，版本号待定。
+
+**锁定输入**　macOS 27.3 `26C5035r`、16 KiB 页、12 GiB sheng。工作区 `248807d`、UniXNU `f4ed4adf`、UniXNU-sheng `8cd648c`、ShengUfs `99f6448`。保留本地 XNU 补丁、双系统、共享 ESP、4K FAT、OTA 和省电设置。沿用 NativeMetal `2fae0f5`、QcomIris `2d7d335`、ArmDTPlatform `0ad6457`、QcomDwc3 `cea6ab3`、Ath12kWifi `3c88f01`。使用全新输出目录，显式指定并复核 GopFramebuffer 和 Sm8550Platform 的本地覆盖路径。整分支试合并有 12 个冲突文件，平台 2 个、板级 7 个、前端 3 个，单是 `NativeLegacyDisplay.cpp` 就有 31 处冲突。
+
+1. **接口与管线，试合并通过。** 在 SM8550 `c629150` 上取 `e595ea0` 的双路管线分配、`CTL_LAYER_EXT4` 和测试，保留 GPU-02 同步保护。GOP 从实际构建使用的 `GopFramebuffer-pr-wait-awake-sleep-guard`（`10ad918`）起步，仅取 `47513c7` 的 ABI v2 头文件、请求校验和测试。第一批仍走单层。`SurfaceKey` 和 `LayerDesc` 布局改变，前后端须一起重编。主机回归含 ASan、UBSan、TSan 已通过，arm64e 显示对象编译和内外屏各 483 个虚表槽位核对通过，仍有符号转换警告。
+2. **板级多层后端，当前阻塞。** 在 `ShengDpu9Backend.cpp` 保留主线提交互斥、停止时共用的 50 ms 等待预算及超时后迟到确认。等待期间释放硬件自旋锁。接入多层分配、预约取消与 GPU 唤醒（`65f9612`）、分层统计（`458c811`）。下表四项均通过后再接第三批。
+3. **双层光标和换帧，待集成。** 以 `10ad918` 的生命周期管理为底，配套移入多层前端、板级 ABI 数据和生成器，核对虚表 333、470、471、抢占取消时的队列所有权及双路 DSI 锁存。`8cd648c` 内置 `disp-standby=3`，休眠会关显示时钟。保留 `sheng_display_standby_wait_awake()` 的布尔返回值和无锁 `mmio_ready()` 检查，唤醒失败时禁止访问显示寄存器。
+
+**后端对照**　3048×2032 UBWC 寄存器模拟中，主线加第一批补丁四项全过，多层分支 `f9f8d64` 四项全失败。真实前端是否触发仍待验证，[12 GiB 设备分区闪烁 #297](https://github.com/UniXNU/UniXNU-sheng/issues/297) 的根因未定。
+
+| 用例 | 集成版验收条件 |
+| --- | --- |
+| `replace` | 前一帧尚未锁存时拒绝覆盖，原缓冲继续判忙 |
+| `blank-pending` | 存在未锁存提交时拒绝清屏，保留原刷新掩码 |
+| `blank-shown` | 清屏锁存确认后才允许复用已显示缓冲 |
+| `stop` | 停止超时仍保护缓冲，收到迟到的硬件确认后再释放 |
+
+**复测入口**　在独立工作树 `unixnu-feat-dpu-20261225` 的 `local/integration/` 下运行 `bash recheck.sh`（第一批预期退出 0）和 `bash compare.sh`（当前退出 1，修复后两组共八项都应通过）。后者默认取该工作树的板级源码，另开集成分支时先核对测试指向。该目录仅在本机保存，详见 `README.md`、`patches/`、`handoff.cpp`、`compare.log`、`recheck.log` 和 `arm-check.log`。
+
+**上机顺序**　多层后端默认上限四层。集成版先显式设 `dpu-layers=1`，完成主机回归、整核构建和双向交叉审查，获准后再上机。先取单层对照，再用 `dpu-layers=2` 验证 `MaxNumLayers=2`、`CursorPlane=1`、光标跨中线、触摸隐藏后桌面保留、反复休眠唤醒与接坞断坞。记录 `kern.unixnu_disp_diag` 中 `[dpu9 layers]` 的提交和锁存增量，另行观察闪烁。双层稳定后再单独验证四层。
 
 ### 0-todo-review-20261224. 当前待办与审查结论
 
