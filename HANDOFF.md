@@ -2,6 +2,32 @@
 
 更新于 2026-12-25
 
+### 0-dpu-int-20261225. DPU 多层合成 + 充电温控方案 B + 图标缓存修复通过 10 轮交叉审核（0B/0M），待重连构建盘出 `0.0.1`
+
+**全部集成提交已收口，交叉审核结论 `PASS (0B/0M)`，尚未构建 `0.0.1` 整核、未上机（`Not run on hardware`）。** 唯一阻塞是外置构建盘 `/Volumes/12873` 于 `16:57` 断开（`UniXNU-build.sparsebundle` 孤立附着在 `disk7s1` 未挂载），需重连后再执行 `0.0.1` 构建与打包。
+
+**锁定提交（均为本地提交，未 push，零 AI 署名）**
+
+| 仓库 / 工作树 | 分支 | HEAD | 内容 | 交叉审核 |
+| --- | --- | --- | --- | --- |
+| `UniXNU` | `main` | `8eb94450` | `fix(icon-cache)`: 仅对语义字段哈希并标记 dirty `driver_rev` | Mode B R4 **PASS (0B/0M)** |
+| `dpu-feat-int-20261225/UniXNU-sm8550-common` | `feat/dpu-int-20261225` | `e19e322` | Batch 1：`Sm8550Dpu9Catalog.h`、`Sm8550Dpu9Planes.h`、`test_sm8550_kits.cpp` | R2–R5 **PASS** |
+| `dpu-feat-int-20261225/GopFramebuffer` | `feat/dpu-int-20261225` | `2d87c74` | 多层前端 + macOS 27.3 槽位 333/470/471 + R1–R5 修复 + `legacyLayerState` 去 `const`（`23413df`） | Codex R6 diff + 逐行复核 **PASS (0B/0M)** |
+| `dpu-feat-int-20261225/UniXNU-sheng` | `feat/dpu-int-20261225` | `6a83348` | 多层后端 + DP/外显修复 + 充电温控方案 B（`aebdf0f`）+ R1–R9 修复 | Codex R10 **PASS (0B/0M)**（2 项测试覆盖 minor：`R10-m1`/`R10-m2`） |
+
+- **充电温控方案 B（`aebdf0f`）**：仅放宽 `ShengChargeThermal.h` 的 `kShengCtMonitorBat` 亮屏中低电量阈值（首个触发点 `36 °C → 38 °C lvl=7`，`34 °C → lvl=0`、`39.5 °C → lvl=7`、`45 °C → lvl=15`）；高温 42–45 °C+、SIC、JEITA、USB NTC 未改。`package/ShengChargeThermal.h` 与 `package/tests/charge_thermal_host.c` blob ID 在后续全部 R4–R10 提交中均确认与 `aebdf0f` 一致。
+- **主线已包含合盖外显逻辑**：`UniXNU-sheng#221`（`548c70c`）、`ArmCpu#14`、`GopFramebuffer#18` 已通过 `native_external_display_active` 接入，合盖时 `ShengBattery::stepChargeThermal` 走 `CHG_ONLY` `lvl=0`。
+- **主机验证（均已通过；`Not run on hardware`）**：
+  - `UniXNU-sheng`：`sheng_dp_pipe_host` **26,170 项**（ASan/UBSan + TSan）；`sheng_dp_core_host` 302 C / 302 C++；`check-dpu9-backend-host.py`；`display_standby_host` 402 C / 1,041 C++；`check-charge-thermal-host.py` 1,059 项（+ workloop 529,881 / FastRPC 945）；`check-legacy-display-abi-host.py`（针对实时 `GopFramebuffer @ 2d87c74`）两套 483 槽 `arm64e` 对象通过；`porting-record.py check` 19 项通过。
+  - `GopFramebuffer`：`check-full-compile.py`（macOS 1/0 `-Wall -Wextra -Werror`）、`check-multilayer.py`（双 profile ASan/UBSan）、`check-backend-flip-busy.py`（ASan/UBSan + TSan + hook 在/缺席）、`check-color-matrix.py`、`check-console-handoff.py`、`check-fence-wait.py`、`check-scaled-swap.py`、7 项独立 C/C++ 测试（含 `test_snapshot_pin` TSan）全部通过。
+  - `UniXNU @ 8eb94450`：`test_icon_cache_job.py` 10/10 通过。
+  - `UniXNU-sm8550-common @ e19e322`：`test_sm8550_dpu9.cpp` 17 套 ASan/UBSan 通过。
+- **实机现状更正（只读复查）**：平板已实际运行 **`27.3.5`（`pwr2735`）**，省电 sysctl 与 `session-restorer` 修复已生效；待确认事项：`kern.unixnu_psci_idle=4` 但 `att=0 pd=0`；`icon-cache-build` 在 `27.3.5` 启动时因早于 `8eb94450` 重写过一次；`UniXNU Updater.app` 仍为 `1.1.0`（新 epoch 包尚未部署）；`27.3.5` 尚未含方案 B（`charge-thermal=1` 亮屏仍限流至 `fcc=5000 mA`）。
+- **下一步（待 `/Volumes/12873` 重连后执行）**：
+  1. 重新挂载 `UniXNU-build.sparsebundle` 到 `/Volumes/UniXNUBuild`（保持 `feeds.toml`/`unixnu.lock` 不动，构建时显式传 `--local-module` 覆盖 `GopFramebuffer` 与 `kit:Sm8550Platform=dpu-feat-int-20261225/UniXNU-sm8550-common/kits/Sm8550Platform` 及其余驱动目录）。
+  2. 从 `pwr2735` 克隆缓存与 `runtime`，以 `--os macos-27 --no-deps --target RELEASE`、`-D dpu-feat-int-20261225/UniXNU-sheng`、`dpu-layers=1`（核对 `kernel_args <= 1000 B`）打出全新 `0.0.1` 集成版。
+  3. 用 `ota-system/publisher/ota-publish.py pack --version 0.0.1 --version-epoch 1 --base-os "macOS 27.3 (26C5035r)" --mode private-full` 打包；获用户同意后先验证 `27.3.5 → 0.0.1 (dpu-layers=1)`，再依次测 `dpu-layers=2` 与 `4`、方案 B 亮屏充电功率和图标缓存稳定性。
+
 ### 0-dpu-merge-20261225. GPU-05 接入 27.3.5 的三批合并方案
 
 **接手先做第二批的四项缓冲回归。** 在独立集成分支以 `pwr2735-r2` 的实际输入为底，保留单层对照。第一批仅在隔离快照试合并通过，尚未合入主线。原版 27.3.5 发布构建已成功，DPU 集成版尚未构建整核、打包或上机。27.3.6 建议先验收双层，版本号待定。
