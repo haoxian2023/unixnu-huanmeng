@@ -1,6 +1,35 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新于 2026-12-25
+更新于 2026-12-26
+
+### 0-dpu001-built-20261226. 修复唤醒扫出等待超时、休眠热释放预算及背光弱符号链接；`0.0.1`（`dpu-layers=1`）已构建并打包 OTA，待用户批准上机
+
+**全部修复通过 Codex 交叉审查 `PASS (0B/0M)`，已完成 `0.0.1` RELEASE 整核构建、离线符号审计与 Ed25519 签名 OTA 打包（`Not run on hardware`）。** 未推送远端，未触碰平板，旧 `27.3.5` 局域网服务（PID `18380`）保持未动。
+
+**新增本地提交（均为本地提交，未 push，零 AI 署名）**
+
+| 仓库 / 工作树 | 分支 | HEAD | 内容 | 交叉审核 |
+| --- | --- | --- | --- | --- |
+| `dpu-feat-int-20261225/Adreno740` | `feat/dpu-int-20261225` | `95ab918` | `fix(scanout)`: 4 态唤醒快照（含 `CONTENDED`）+ 64 位绝对 Mach 时间上限 + 逐片复核 `live && client` + 解锁后限频日志 + `tests/test_scanout_wait.cpp` | Codex R3 **PASS (0B/0M)**（2 项 minor：`R3-m1`/`R3-m2`） |
+| `dpu-feat-int-20261225/UniXNU-sheng` | `feat/dpu-int-20261225` | `091a144` / `e59db3b` | `fix(display)`: 单写者 seqlock 快照与强符号 `native_adreno_display_wake_info()`；`fix(battery)`: `QUIESCE_DEADLINE_MS` `350→700`、`REQ_TIMEOUT_MS` `100→150`、诊断字段显式单位（`fcc=%u/%umA` / `rb_c=%duA`）、`v=none` | Codex R3 **PASS (0B/0M)** |
+| `dpu-feat-int-20261225/GopFramebuffer` | `feat/dpu-int-20261225` | `cb34a8b` | `fix(display)`: 为可选背光钩子 `qcom_dsi_backlight_set_level` / `sheng_backlight_set_level` / `qcom_dsi_backlight_set_nits` 提供返回 `kIOReturnUnsupported` 的弱默认实现并按返回值回退（修复静态 `arm64e.kernel` 链接报错） | Codex **PASS (0B/0M)** |
+
+- **主机验证（均已通过；`Not run on hardware`）**：
+  - `UniXNU-sheng`：`display_standby_host` 416 C / 1,173 C++（+ wiring）；`charge_thermal_host` 1,075（+ workloop 529,881 / FastRPC 945）；`battery-host` 16,762；`dpu9-backend-host`；`log-formats` 171。
+  - `Adreno740`：`test_scanout_wait`（`-O2 -DNDEBUG` ASan/UBSan，13 用例 + ABI `static_assert`）；双头文件联合包含（双向顺序）与主机强/弱符号链接测试；`ShengDisplayStandby.h` C11 语法检查。
+  - `GopFramebuffer`：`check-full-compile.py`（macOS 1/0 `-Wall -Wextra -Werror`）、`check-multilayer.py`、`check-backend-flip-busy.py`。
+  - 其余 minor：`R3-m1`（初始 `CONTENDED` 时 `initialGen` 留 0）、`R3-m2`（重试遇 `key==0` 未计 `stats[1]`）。
+- **`0.0.1` 构建与离线审计（`BUILD_EXIT` 完成，`manifest` 已生成，`Not run on hardware`）**：
+  - 输出目录：`/Volumes/UniXNUBuild/sheng-macos27-merged-20261226-dpu001`（运行库克隆 `~/Library/Caches/merged-20261226-dpu001-rt`，日志 `release-build-merged-20261226-dpu001-r5.log`）。
+  - 构建期临时拷入的 9 个本机根卷策略文件已 `git checkout -- scripts/policies/macos-27.3-26C5035r` 还原；`dpu-feat-int-20261225/AdrenoMetal` 为指向 `UniXNU/drivers/AdrenoMetal` 的未跟踪软链（供 `NativeAdrenoAccelerator.cpp` 相对包含）；`dpu-feat-int-20261225/UniXNU-sheng/.cache/firmware` 软链到 `UniXNU-sheng/.cache/firmware`；`UniXNU-sheng/drivers/ShengUfs` 已从本地拉取 `99f6448`。
+  - `package.manifest.json` 锁定：`driver:Adreno740=95ab9187b46a`、`driver:GopFramebuffer=cb34a8b2cbb6`、`kit:Sm8550Platform=e19e322af16b`、`package:device=e59db3b94545`、`package:main=8eb9445083ae`、`driver:ShengUfs=99f6448db03a`、`driver:QcaBluetooth=2e10ce0cb328`、`driver:ShengHidInput=57ad33add7ec`、`driver:ShengNovatekTouch=3a7a0be1334f`、`driver:ShengPreflight=9cfc8d2c8d77`、`driver:Ath12kWifi=3c88f0102979`、`driver:QcomDwc3=cea6ab39ae79`、`driver:QcomIris=2d7d335e3966`、`driver:NativeMetal=2fae0f52b038`、`driver:ArmDTPlatform=0ad6457f0da4`；`data_ramdisk=39f9ad3f...`、`trust_cache=46904ef4...`、`gpu_addon=1b20c095...`。
+  - `boot.img`：`91,545,600` B（`0797e747...`，`fd_sha256=c754b438...` `SHENG_RAM_GB=12`，`dtb_sha256=e0bb2ed8...`）；`payload.img`：`268,435,456` B（`2172aca0...`）；`kernel.macho`：`147,275,776` B（`e4a27d29...`）。
+  - `payload.json` 与 `unixnu.toml`：`default=xnu`，`kernel_args` **992 B ≤ 1000 B**（含 `dpu-layers=1`、`gpu-acd=1`、`gpu-ifpc=1`、`dp=3` 仅出现 1 次，默认项无 `data-reset=`）。
+  - `kernel.macho` 符号与字符串：`external _native_adreno_display_wake_info`（强符号）、`external _sheng_display_standby_mmio_ready`、3 个 `weak external` 背光默认桩；含 `[gpu scanout wait timeout] ... wake_state=%u wake_gen=%u`、`rb_c=%duA`、`v=none lvl=%u`；`build-boot-runtime.py` 第 313 行已包含语义化图标缓存哈希。
+- **OTA `0.0.1` 发布包（已通过 Ed25519 自检）**：
+  - 目录：`ota-system/releases/0.0.1-private-full`（`version=0.0.1`、`version_epoch=1`、`base_os="macOS 27.3 (26C5035r)"`、`mode=private-full`、`download_urls=[]`、`ota-0.0.1.tar.gz` `74,553,512` B / `8edbd5b637929c7ddc024387009cd50d0b8c0fc3c13cd890ceebb35b324c3f8a`、`manifest.json` `6f8e785193e2605d8452979bd64a422654cf55b6319e3a9f23e8db6dc9473ee0`）。
+- **后续候选（`0.0.2`）**：上游 `UniXNU/Adreno740` `main` 已合并 `#43`–`#45`（`7bc4d61`、`e28e82b`、`f24b2ab`），修复 SM8550 `gpu-ifpc=1` 抢占与 SMMU CB0 竞态；未并入 `0.0.1`。若 `0.0.1` 上机后仍复现整屏短暂黑闪，优先在 `0.0.2` 评估引入。
+- **下一步（须先征得用户同意）**：部署支持 `version_epoch` 的 `UniXNU Updater.app`（`~/Downloads/UniXNU-Updater-App-20261225-epoch.zip`）并切局域网源到 `0.0.1-private-full`，先验收 `27.3.5 → 0.0.1 (dpu-layers=1)`、充电合盖睡眠/唤醒是否仍有 `[gpu scanout wait timeout]` 与整屏黑闪、`sleep thermal release` 新诊断日志、`v=none`、方案 B 亮屏充电功率、图标缓存稳定性，再依次测试 `dpu-layers=2` 与 `4`。
 
 ### 0-dpu-int-20261225. DPU 多层合成 + 充电温控方案 B + 图标缓存修复通过 10 轮交叉审核（0B/0M），待重连构建盘出 `0.0.1`
 
