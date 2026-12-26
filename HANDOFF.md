@@ -2,6 +2,24 @@
 
 更新于 2026-12-26
 
+### 0-macos-locationd-20261226. macOS 27.3 定位服务（`locationd`）修复已实现并通过 5 轮独立只读交叉审查 `PASS (0B/0M/2m)`（`Not run on hardware`）
+
+- **实机症状与根因（基线诊断 `On hardware`，修复改动 `Not run on hardware`）**：
+  - 实机 `locationd` 正常运行且已授权，但任意 `startUpdatingLocation()` 仅触发 `airportd` 被动状态读取（`[GET POWER]`/`[GET BSSID]`），1–4 ms 内返回 `kCLErrorLocationUnknown`（`Code=0`），零主动 `[SCAN]`、零 `gs-loc.apple.com` 出站请求；已核验 `CoreWLAN`/`airportd`/`WifiNet.cpp` 主动扫描（2.7–4.8 s 返回 30+ 真实 AP、`cc=CN`、38 信道）及 Apple WLOC / 中国区瓦片端点 TLS 均健康。
+  - **主根因**：`libMobileGestalt`（`device_map.c:58`）读取 `IODeviceTree:/product` 的 20 字节 `product-id`；`/usr/libexec/locationd` `CLPlatformInfo::queryMacHardware()` 需匹配 `Mac17,11`（`K114cAP`）常量 `d7d8c529da92e037b5c4ef4d7b51765b657f1de5`（VA `0x10014a4ec` / 表项 `[60]` `0x1006ccbbc`）以得到 `Hardware = 0x138` 与提供者位掩码 `0x02002106`（bit 1 = `0x2` 控制 `CLWifiLocationProvider`）。缺失时 `queryMacHardware()` 返回 `0`，提供者掩码为 `0x0`，禁用 Wi-Fi 定位。
+  - **关键隔离约束与配套修复**：严禁在全局 ADT/`profile.toml` 写入 `product-id`，以保护 `Photos.app` 不开启 XDR 全 HDR 崩溃不变量（`CAMetalLayerInvalid`，`cd42`）；同时将 `locationd` 纳入 macOS `vmm-hide`（规避 `isMac()` 生效后 VA `0x100272724` `!isMac() || isVirtualDevice()` 落入异常 `containermanagerd` 查询路径并对齐 VA `0x100028948`）及 `ShengEthernet.cpp` `NativeSandboxGrantProcess`（纵深防御）。
+- **上游查重（查过，没有）**：核查 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 与 `gh search prs --owner UniXNU`（关键词 `locationd`、`CoreLocation`、`product-id`、`FairPlayIdentity`），上游仅存在 `UniXNU#366` 死锁补丁，无 Location Services 硬件可用性修复。
+- **隔离工作树实现（零 XNU 补丁修改、零 AI 署名，`Not run on hardware`）**：
+  - 位置：`UniXNU-sheng-pr-macos-locationd`（分支 `feat/macos-locationd`，基线 `5d7e016`，最新提交 `fe4187c9833e04228e483ef484c6b2321c878a9b`，共 5 个提交：`3a92bbd`、`bbdf1ea`、`184a750`、`310ae6c`、`fe4187c`）；`sync-20261226/UniXNU-sheng`、`UniXNU-sheng/` 与根仓 `scripts/wsl-ci/*` 均未动。
+  - 核心改动（全部在 `UniXNU-sheng`）：`package/FairPlayIdentity.{h,cpp}`（`KERN_NOT_FOUND` + 非 `kernel_task` + 锁安全 `copyProperty(sym)` `/product` 判定 + 5 态共享 257 B `product-id-procs` 解析器 + `Photos`/`WindowServer`/`ioreg` 无条件永久排除 + `sheng_fp_product_id_proc_hits` 汇总计数）、`package/FairPlayDiagExport.h` & `package/BootDiagExport.c`（`kern.unixnu_fairplay_diag` 导出 `product_id_hits` 与 `PE_parse_boot_arg_str`）、`package/BootWatchdogPolicy.c`（macOS `vmm-hide` 追加 `,locationd`，`194/255 B`、`PE_builtin_boot_args 831/1024 B`）、`package/ShengEthernet.cpp`（`NativeSandboxGrantProcess` 追加 `,locationd`），以及 3 份 ASan/UBSan 主机测试脚本（含 24 模式 C++ 夹具、固定 SoC `507be685956d` 解析配置 ADT 回归、`GIT_*` 隔离与 tar 链接防护）。
+  - 设计与实施文档：[`docs/superpowers/specs/2026-12-26-macos-location-services-design.md`](docs/superpowers/specs/2026-12-26-macos-location-services-design.md)、[`docs/superpowers/plans/2026-12-26-macos-location-services-plan.md`](docs/superpowers/plans/2026-12-26-macos-location-services-plan.md)。
+- **审查与主机验证（`Not run on hardware`）**：
+  - 5 轮独立只读交叉审查：R1 `2B/3M/8m` → R2 `1B/2M/11m` → R3 `0B/1M/5m` → R4 `0B/1M/3m` → R5 **`PASS (0B/0M/2m)`**（零阻断、零主要、零可执行次要项）。
+  - 全部主机测试 PASS：`check-fairplay-identity-host.py --require-adt`（`git archive sm8550@507be685956d` 与 `--out-dir` `feeds.resolve_soc()` 双路径 + 污染 `GIT_*` 实测，24 C++ 模式 + 25 节点 macOS ADT + 全负向用例）、`check-vmm-hide-policy-host.py --require-kernel-matcher`（17 项，`194/255 B`）、`check-fairplay-diag-export-host.py`（最宽 `636/768 B`）、`check-dt-miss-export-host.py`、`check-boot-watchdog-policy.py`、`check-log-formats.py`（173 处）。
+  - arm64e 内核头编译校验 PASS：`FairPlayIdentity.cpp` 与 `ShengEthernet.cpp` 0 警告；`BootDiagExport.c` 与 `BootWatchdogPolicy.c` 相对 `5d7e016` 0 新增警告（保留基线既有 7 条 `-Wshadow` 继承警告）；0 缺失 `kernel.macho` 符号。
+  - 卫生门禁：`git diff --check 5d7e016..HEAD` 干净，累积 diff 经 `pr-ci-gate.sh` 私密正则检出 **0 命中**（注意：后续向 `upstream/main` 提上游 PR 时应将 5 个提交压合并为干净单提交，避免中间提交 `bbdf1ea` 历史携带已移除的合成测试字面量）。
+- **下一步**：待 `feat/sync-20261226` 主线稳定 → 合入 `feat/macos-locationd` → 构建并打包下一版 OTA → 经用户当次明确同意后上机执行 V1–V6 验收（含非白名单 4 参数 `IORegistryEntryCreateCFProperty` + `kern.unixnu_dt_miss` 隔离核验、`Photos.app` HDR 零回归与必选 `product-id-procs=0` 对照）→ 视结果并经用户确认后，按 `docs/workflow.md` 经 `porting-record.py check`、`./scripts/pr-ci-gate.sh` 及本地严格模式补跑向 `UniXNU-sheng` 提压合后的上游 PR。
+
 ### 0-ota-modified-config-20261226. OTA 精确差异诊断、`--allow-modified-config` 与 `scripts/ota-esp-check.py` 已过 Codex R4 `PASS (0B/0M/0m)`（`Not run on hardware`）
 
 - **触发原因**：此前 `0.0.3` 实机测试 `dpu-layers=2` 时原地修改了平板 ESP 的 `EFI/UniXNU/unixnu.toml`（原件保存在 `unixnu.toml.bak-003-dpu1`，`2975ecb9e6f2...`），导致升 `0.0.4` 时 `ota-version.json` SHA-256 校验拒绝更新（且原报错未点名具体文件）。
