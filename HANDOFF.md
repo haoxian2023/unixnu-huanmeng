@@ -2,6 +2,26 @@
 
 更新于 2026-12-26
 
+### 0-lid-lock-20261226. 合盖熄屏锁屏竞态根因已定位；`GopFramebuffer` 睡眠停泊超时修复已提交并过 Codex 5 轮审查（`Not run on hardware`）
+
+**实机日志（`0.0.3`、`dpu-layers=2`、`12:04:55`–`12:05:33`）确认「合盖熄屏未锁住桌面、开盖先见桌面再出锁屏动画」由两层问题叠加导致。**
+
+- **实机根因（`On hardware`，`0.0.3` `dpu-layers=2`，`sysadminctl -screenLock status` 已为 `immediate`）**：
+  1. **内核侧 `5.46 s` `swap_wait_gated` 卡顿（睡眠 #1）**：`12:04:55.704` 合盖后，`ShengSleep.cpp` 在 `12:04:55.707` 收到 `kIOMessageSystemWillSleep` 即刻置 `sheng_system_sleeping = 1` 并调用 `sheng_display_standby_sleep_quiesce()`（`inSystemSleep=true`、`gMmioReady=0`、`disp=200` ms）；`12:04:55.749–751` `WindowServer` 执行 `clamshell state:2` → `Display 1 setEnabled:0` → `IOMobileFramebufferSwapWait(swapId=0, options=0x2)` 撞上 `displayMmioReady()==false` 并卡住 **5.46 s**（`12:05:01.210` `IOMFB: swap_wait_gated: CommandWake didn't happen even after 5 seconds... cancelling swaps`、`sheng backlight: display off, panel dark`），将 `loginwindow` 的 `Event: Will Sleep` 拖迟 **6.28 s** 至 `12:05:01.991`（晚于 `powerd` 5 s `darkwakelinger` 到期 `12:05:01.532`），盾窗 `LWShieldWindowCreate`（window 93）直到 `12:05:03.793` 才在 `VirtualDisplay 3 (1920x1080)` 上创建（而 `12:07:21` 外接 DP 不断电合盖仅耗时 `14 ms`）。注：日志未直接转储当时的精确队列内部状态，无 `reslotSince()` 截止时间的 `pendingQueueKick` / 未就绪 staged fence 为已证实并复现的无界停泊路径。
+  2. **用户态 `loginwindow` 锁屏时机滞后（睡眠 #1 与 #2 均复现）**：`loginwindow` 明确忽略 `kIOMessageSystemWillSleep`（`"Screenlock, Ignore system sleep, we trigger on display sleep only"`）与未锁屏的 `clamshellStateChanged`（`"clamshell closed, but screen is not locked. Ignoring"`），且 `LWDefaultScreenLockUI _load` 要到**唤醒后**才执行。两次开盖均是 `AppleARMBacklight.cpp` 先点亮背光（2 帧触发），锁屏窗随后才抬至 `level 2000` 并完成加载：
+     - 唤醒 #1（`12:05:20`–`21`）：`12:05:20.512` 在 `VirtualDisplay 0x3` 创建锁屏窗 `0x62`（level 0）→ `12:05:20.694` 切回 `Display 1` → `12:05:21.262` 背光亮（`131 ms` / 4 帧）→ `12:05:21.444`（`+182 ms`）升至 `level 2000` → `12:05:21.906`（`+644 ms`）`_load` 结束。
+     - 唤醒 #2（`12:05:29`–`33`，无 5.46 s 卡顿、快合快开 `1.39 s`）：`12:05:30.297` `Display 1` 关（`+509 ms`）→ `12:05:30.969` `Event: Will Sleep`（`+1.18 s`）→ `12:05:31.175` 开盖 → `12:05:32.424` 背光亮（`512 ms` / 4 帧）→ `12:05:32.715`（`+291 ms`）`_load` 才进入 → `12:05:32.885`（`+461 ms`）升至 `level 2000` → `12:05:33.250`（`+826 ms`）结束。
+
+- **已修复并提交（本地，未 push，零 AI 署名，`Not run on hardware`）**：
+  - `sync-20261226/GopFramebuffer @ 24c53d0c0aed70b6449b5666882be67dbdcb3905`（`feat/sync-20261226`）：`fix(display): bound parked swaps during platform sleep and clean orphaned staged fences`（`NativeLegacyDisplay.cpp`、`Test/check-backend-flip-busy.py`、`Test/check-fence-wait.py`、`Test/check-multilayer.py`、`Test/check-scaled-swap.py`）。
+  - 核心改动：新增独立 `SleepParkKey`（`request`、`infoA`/`infoB`、排除可变 `kRequestMasks+4` 的 `updatedMask`/`background`、全部 4 层 `rect0[16]`/`rect1[16]`、`surfaces[4]`）+ `sleepParkSince`（不污染 `reslotSince()`、`WillNotSleep`/唤醒即清、普通非睡眠 standby 不设截止时间）；新增 `bool suspendedPollArmed` 阻止反复验证或 `200 µs` `fenceTick` 覆写/饿死已武装（含 overdue）10 ms 轮询并在全部 6 处 `cancelTimeout()` / `arm*` / `stop()` `revoke` 路径清零；`validateSwap*` 传 `allowExpire=false` 避免门外完成队列；`advanceStagedFence()` 校验 `isQueuedRequest(stagedRequest)` 清理孤立 staged 请求并推进/停泊剩余队列头，抢占后重装 `fenceTimer (200 µs)`。
+  - **Codex 交叉审查（`gpt-6.3-astra xhigh`）**：R1–R4 依次捕获并修复未验证队列头无截止、`WillNotSleep` 误报、定时器饿死（含 `directToBoot()` 未清标志）、请求身份（排除可变 `masks+4`、补齐 4 层 rect）及孤立 staged 遗留队列头；R5 **`VERDICT: PASS (0B/0M/1m)`**；唯一 1 行 minor（`stop()` `revoke` 路径补 `d->clearSleepParkDeadline()`）已合入并复跑验证。
+  - **主机验证（全部通过）**：`check-backend-flip-busy.py`（ASan/UBSan + TSan 双就绪配置，含已验证/未验证队列头、地址复用与可变 `masks+4`、`WillNotSleep` blank 成功、抢占重装 `fenceTimer`、孤立 staged 醒/睡/空队、防饿死、强制 `directToBoot()` 失败清标志、非睡眠 standby 保留）、`check-multilayer.py`（双 profile）、`check-scaled-swap.py`、`check-fence-wait.py`、`check-color-matrix.py`、`check-console-handoff.py`、`git diff --check`。
+
+- **待用户批准的下一步**：
+  1. 完成「先 2」用户态侧（`scripts/lid-lock/` `sheng-lid-lock` LaunchAgent，合盖且 `AppleClamshellCausesSleep=Yes` / 无外接非虚拟显示器 / `screenLock delay == immediate` 时立即调 `SACLockScreenImmediate()`），并决定是否构建 `0.0.4`（合入 `GopFramebuffer 24c53d0`）切 LAN OTA 实机复验（亦可在同意写入平板前提下先单测 `sheng-lid-lock`）。
+  2. 执行「再 1」：待用户明确同意修改平板 `/Volumes/WINESP/EFI/UniXNU/unixnu.toml` 默认 `xnu` 条目（`dpu-layers=2` → `dpu-layers=4`，保留 `unixnu.toml.bak-003-dpu1`）后开展 `dpu-layers=4` 全矩阵验收。
+
 ### 0-sync003-built-20261226. `0.0.3`（`sync-20261226/`，修复 DPU 9.0 `CTL_1` 停止卡死）已实机 OTA 升级并通过 DP/图标缓存验收（`On hardware`）
 
 **用户已将平板 OTA 升级至 `0.0.3`（`version_epoch=1`、`previous_version="0.0.2"`、`ota-state.json` `phase="complete"`，`Payloads.prev/` 保留完整 `0.0.2` gzip 备份，`298/508 MiB` / `210 MiB` 可用）。实机确认外接 HDMI 一线通正常出画并切到 `2560x1440@120`（双 LM `dual=1` + `HBR2 540000` + `ubwc=1`），`icon-cache-build` 跨版未重写（`On hardware`）。** 局域网 OTA 服务（端口 `18733`，PID `8263`）运行中。
