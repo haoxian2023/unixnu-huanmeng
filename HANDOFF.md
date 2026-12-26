@@ -2,9 +2,15 @@
 
 更新于 2026-12-26
 
-### 0-sync003-built-20261226. `0.0.3`（`sync-20261226/`，修复 DPU 9.0 `CTL_1` 停止卡死）已通过 Codex R2 `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
+### 0-sync003-built-20261226. `0.0.3`（`sync-20261226/`，修复 DPU 9.0 `CTL_1` 停止卡死）已实机 OTA 升级并通过 DP/图标缓存验收（`On hardware`）
 
-**实机 `0.0.2` 已验证外接 HDMI 一线通从「无信号」前进到「白灯亮屏、背光点亮黑屏」，只读诊断定位到 `dpDpuStopLocked()` 在 `CTL_FLUSH` 前先清零 `CTL_INTF_ACTIVE`/`CTL_INTF_MASTER` 导致 `CTL_FLUSH` 永久卡在 `0xc0926400`。已修复并通过主机 ASan/UBSan + TSan 与独立 `gpt-6.3-astra` xhigh Codex R2 `VERDICT: PASS (0B/0M)`，已完成 `0.0.3` RELEASE 构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.3-private-full/`）。** 局域网 OTA 服务（端口 `18733`）已从 `0.0.2-private-full`（PID `83282`，已停）切换至 `0.0.3-private-full`（PID `8263`，`PPID=1`，本机 `manifest.json` / `manifest.json.sig` / `ota-0.0.3.tar.gz` 均 HTTP 200）；平板尚未升级（`Not run on hardware`）。
+**用户已将平板 OTA 升级至 `0.0.3`（`version_epoch=1`、`previous_version="0.0.2"`、`ota-state.json` `phase="complete"`，`Payloads.prev/` 保留完整 `0.0.2` gzip 备份，`298/508 MiB` / `210 MiB` 可用）。实机确认外接 HDMI 一线通正常出画并切到 `2560x1440@120`（双 LM `dual=1` + `HBR2 540000` + `ubwc=1`），`icon-cache-build` 跨版未重写（`On hardware`）。** 局域网 OTA 服务（端口 `18733`，PID `8263`）运行中。
+
+- **实机 `0.0.3` 验收（`On hardware`，2026-12-26 11:42，`uptime 4 mins`）**：
+  - **外接 DP/HDMI（PASS）**：`SKY F27G67Q Pro` 正常出画并切换至 `mode[2] 2560x1440@120`（`DPTimingModeId=2002`），`aux ok=118 err=0`、`link trained=1(cr=1 eq=1 v=1 p=1) rate=540000 lanes=4 ready=1(0x401)`、`dpu active=1 dual=1 ubwc=1 flips=976 uflips=968 uerr=0(0) frames=14132 vblanks=37838 ur=0`、`ext conn=1 2560x1440@120 val=970/1(r1) flip=970/970 hp=1`、`dbg ctl1=0/30/1/1 i0=1/1 q=0/0/0/1/1/0`（6 字段确认运行 `0.0.3`；`uname -v` 时间戳复用 `0.0.2` 缓存 `xnu-work`）。
+  - **语义化图标缓存哈希（PASS）**：`/private/var/db/unixnu/icon-cache-build` 时间戳仍为 `Dec 26 10:43:36 2026`（`0.0.2` 首次写入），`0.0.2 → 0.0.3` 启动（`11:38`）未重写。
+  - **内屏 `dpu-layers=1` 基线（PASS）**：`NativeLegacyDisplay` `IOMFBNumLayers.MaxNumLayers=1`、`ShengExternalDisplay` `MaxNumLayers=1`；`kern.unixnu_disp_diag` 显示 `[dpu9 layers] n=0/1/2/3/4 present=0/3696/0/0/0 latched=0/3696/0/0/0`、`[dpu9 ubwc] pres=3696 full=11 flips=3687 uerr=0 last=0 reg=3`、`[mfb c2] ... col=3696/3696 dsi=3696/3696 err=0x0`、`[mfb scan] chk=3503 hand=3503 ovl=0`、`[mfb lag] -2=0 -1=1711 0=1840 +1=122 +2=5 +3=3 4+=14 unk=0`。
+  - **待测**：内屏 `dpu-layers=2` → `dpu-layers=4`（含与外接 DP `dp=3` 并行触发 `sheng_dpu9_release_dma45()`）、合盖睡眠/唤醒、方案 B 充电温控。
 
 - **实机 `0.0.2` DP 一线通只读诊断（`On hardware`，2026-12-26 10:48–10:50）**：
   - 硬件：USB-C 转 HDMI 拓展坞，显示器 `SKY F27G67Q Pro`（`EDID 384 B`、`modes=3`: `2560x1440@60/144/120`）；显示器电源灯白色常亮、背光点亮黑屏。
