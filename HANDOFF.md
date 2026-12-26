@@ -2,6 +2,23 @@
 
 更新于 2026-12-26
 
+### 0-sync004-lid-lock-20261226. `0.0.4`（合入 `GopFramebuffer 24c53d0`）已打包切至 LAN OTA，`scripts/lid-lock/` 已过 Codex R5 `PASS (0B/0M/1m)` 并提交 `5ca0fc7`（`Not run on hardware`）
+
+- **`0.0.4-private-full` 构建、审计与 OTA 切换（`Not run on hardware`）**：
+  - 整包构建：`/Volumes/UniXNUBuild/sheng-macos27-merged-20261226-sync004`（克隆自 `sync003` + `sync-20261226/GopFramebuffer @ 24c53d0c0aed70b6449b5666882be67dbdcb3905`，`BUILD_RC=0`）；随后补齐 `--kernel-arg dpu-layers=1` 重跑 `payload` + `bootimg`（`PAYLOAD_RC=0`），`sync-20261226/UniXNU-sheng` 策略文件已自动还原且工作区干净（`5d7e0169a590a2a2e0c372d93ad194b24d2e4f6c`）。
+  - 离线审计：`unixnu.toml` 与 `0.0.3` 逐字节一致（`default=xnu`，`xnu`/`install` 参数均 `992 B ≤ 1000 B`，含 `dp=3`、`dpu-layers=1`、`gpu-acd=1`、`gpu-ifpc=1`，无 `data-reset=`）；`kernel_args`、`trust_cache_sha256`、`gpu_addon_sha256`、`data_ramdisk_sha256` 与 `0.0.3` 完全一致；`NativeLegacyDisplay.o` 确认编入 `sameSleepParkKey`、`stampSleepParkDeadline`、`resumeSuspendedConfirmation(bool, bool)`。
+  - 产物 SHA-256：`boot.img` `f14c648089f597164eddc70e4e28a0759e86ab2beb837fdb85e523ff532e0f89`；`payload_kernel_sha256` `83bd51f08f56df1be89d2afebfb10080f830cd596072febc38d3e2256e12ef58`；`ota-0.0.4.tar.gz`（`74,557,763 B`，`afbe209d5e10c6d03feaa7acc8dd44e3181c9088b5308d7da996e5683acd9f69`）。
+  - OTA 校验与服务：`ota-system/releases/0.0.4-private-full/`（`version=0.0.4`、`version_epoch=1`、`mode=private-full`）通过 `ota-publish.py verify`（Ed25519 签名 + SHA-256）；局域网 HTTP 服务（`0.0.0.0:18733`）已从 `0.0.3`（PID `8263`）切换至 `0.0.4`（PID `42078`）。`dpu-feat-int-20261225/`（`0.0.1`）、`sync002` 与 `sync003` 均未动。
+- **用户态 `scripts/lid-lock/`（本地提交 `5ca0fc7`，零 AI 署名，`Not run on hardware`）**：
+  - 文件：`LidLockPolicy.h`、`LidLockSubprocess.h`、`sheng-lid-lock.m`、`org.unixnu.sheng-lid-lock.plist`、`deploy-to-tablet.sh`、`check-lid-lock-host.py`（`.gitignore` 忽略 `scripts/lid-lock/build/`）。
+  - 设计要点：监听 `IOPMrootDomain` `kIOPMMessageClamshellStateChange`（`kClamshellStateBit` 开盖强制 rearm 防快速弹跳丢沿）+ `2 s` 轮询补偿 + `IORegisterForSystemPower` 休眠/唤醒失效生命周期 epoch；后台串行刷新 `sysadminctl -screenLock status`（`15 s` 刷新、`30 s` 过期、`posix_spawn` + `poll` 单调硬截止 + `waitid(WNOWAIT)` 钉住 leader 后 `SIGTERM -> SIGKILL` 整组清理 + 严格日志前缀/长度/NUL/唯一记录校验）；合盖前 `< 1 ms` 同步读取缓存策略，先完成动态 `CGGetOnlineDisplayList`（哨兵槽检测扩容，排除内屏与 `0x756e6b6e` 虚拟屏）、动态 `kern.unixnu_dp_status`（`conn=1` 独立否决）、`kCGSessionOnConsoleKey`/`kCGSessionLoginDoneKey`/`CGSSessionScreenIsLocked`/shield 校验（均 fail-closed），再重读物理合盖态（若已开盖则 rearm）后调用启动时预解析的 `SACLockScreenImmediate()`；统一走 `os_log`（无 `/tmp` 日志）；`deploy-to-tablet.sh` 走 `bash` 数组、规范 UID、`/private/var/db/.sheng-lid-lock.lock`（`root:wheel 755`）串行锁、双端私有 staging 与 pre-mutation 目录/文件校验、两阶段卸载（识别 `112` 缺失 GUI 域与 `113` 缺失服务、检查 `awk`/`sort` 管道退出码）、带 `HUP`/`INT`/`TERM` 退出码保护与 `query_loaded` 无条件确认的事务回滚。
+  - **Codex 交叉审查（`gpt-6.3-astra xhigh`）**：R1 `2B/9M/3m` → R2 `2B/13M/6m` → R3 `1B/4M/4m` → R4 `0B/1M/2m` → R5 **`VERDICT: PASS (0B/0M/1m)`**；唯一 1 处测试隔离 minor（`rb_still_loaded` 置 `HAD_PLIST=1` 独立覆盖 `restore_ok=0`）已合入并复跑通过。
+  - **主机验证**：`check-lid-lock-host.py`（ASan/UBSan 策略 + 子进程/descendant SIGKILL/延迟 EOF + mock `deploy-to-tablet.sh` CLI/卸载/回滚）、`bash -n`、`plutil -lint`、`arm64e` 与 `arm64`（`-fobjc-arc -Wall -Wextra -Werror -O2`）及 ad-hoc 签名校验均通过。
+- **待平板唤醒后执行（当前 SSH 离线）**：
+  1. 部署 `sheng-lid-lock`（`./scripts/lid-lock/deploy-to-tablet.sh ...`）并核验 `--status` 及平板 `sysadminctl -screenLock status` 实际输出格式。
+  2. 用户在 `UniXNU Updater.app` 升级 `0.0.3 → 0.0.4`（先保持 `dpu-layers=1`），实机验收：合盖睡眠无 `swap_wait_gated 5 s` 超时、快速 `Event: Will Sleep`、`sheng-lid-lock` 触发 `SACLockScreenImmediate()` 且开盖无桌面闪现、外接 DP/HDMI `2560x1440@120` 正常且插屏合盖跳过锁屏、`icon-cache-build` 未重写。
+  3. 切换平板 ESP `/Volumes/WINESP/EFI/UniXNU/unixnu.toml` 默认 `xnu` 条目至 `dpu-layers=4`（本地 Python 3.13 校验 TOML 后写入，保留 `unixnu.toml.bak-003-dpu1`）并完成 `dpu-layers=4` 全矩阵实机验收。
+
 ### 0-lid-lock-20261226. 合盖熄屏锁屏竞态根因已定位；`GopFramebuffer` 睡眠停泊超时修复已提交并过 Codex 5 轮审查（`Not run on hardware`）
 
 **实机日志（`0.0.3`、`dpu-layers=2`、`12:04:55`–`12:05:33`）确认「合盖熄屏未锁住桌面、开盖先见桌面再出锁屏动画」由两层问题叠加导致。**
