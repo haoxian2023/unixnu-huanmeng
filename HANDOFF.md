@@ -4,7 +4,7 @@
 
 ### 0-sync002-built-20261226. `0.0.2`（`sync-20261226/`，含上游合入 + IFPC OOB 接入 + DP 一线通修复）已完成 Codex `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
 
-**5 个仓库全部通过独立 `gpt-6.3-astra` xhigh Codex 交叉审查 `VERDICT: PASS (0B/0M)`，已完成 `0.0.2` RELEASE 整核构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线符号/清单审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.2-private-full/`）。** `0.0.2` 尚未切换局域网 OTA 服务（PID `69638` 仍服务 `0.0.1`），也未上机刷入（`Not run on hardware`）。`dpu-feat-int-20261225/`（`0.0.1` 基线）保持未动用于回退。WSL 7 仓镜像已通过 `bash scripts/wsl-ci/wsl-ci.sh sync-repos` 同步恢复成功。
+**5 个仓库全部通过独立 `gpt-6.3-astra` xhigh Codex 交叉审查 `VERDICT: PASS (0B/0M)`，已完成 `0.0.2` RELEASE 整核构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线符号/清单审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.2-private-full/`）。** 局域网 OTA 服务（端口 `18733`）已从旧 `0.0.1`（PID `69638`，已停）切换至 `0.0.2-private-full`（PID `83282`）；平板尚未更新（`Not run on hardware`）。`dpu-feat-int-20261225/`（`0.0.1` 基线）保持未动用于回退。WSL 7 仓镜像已通过 `bash scripts/wsl-ci/wsl-ci.sh sync-repos` 同步恢复成功。
 
 - **实机 `0.0.1` DP 一线通只读诊断（`On hardware`，2026-12-26 04:01–04:08）**：
   - 硬件：USB-C 转 HDMI 拓展坞（充电与 U 盘正常，`role: r=20202 host_act=1`；显示器 `SKY F27G67Q Pro` EDID `384 B` 读出正常），外接屏黑屏「无信号」。
