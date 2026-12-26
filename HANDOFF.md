@@ -2,6 +2,19 @@
 
 更新于 2026-12-26
 
+### 0-ota-modified-config-20261226. OTA 精确差异诊断、`--allow-modified-config` 与 `scripts/ota-esp-check.py` 已过 Codex R4 `PASS (0B/0M/0m)`（`Not run on hardware`）
+
+- **触发原因**：此前 `0.0.3` 实机测试 `dpu-layers=2` 时原地修改了平板 ESP 的 `EFI/UniXNU/unixnu.toml`（原件保存在 `unixnu.toml.bak-003-dpu1`，`2975ecb9e6f2...`），导致升 `0.0.4` 时 `ota-version.json` SHA-256 校验拒绝更新（且原报错未点名具体文件）。
+- **流程防复发（1）**：
+  - 临时改 ESP `unixnu.toml` 调参前固定留 `unixnu.toml.bak-<版本>`；确认稳定就写进 `board.toml` 随版本发布，否则在下次 OTA 前用 `scripts/ota-esp-check.py`（检查全部 `MANAGED` 文件与 `initrd_sha256`、`--restore-toml <backup>` 仅在备份哈希匹配 `ota-version.json` 时原子恢复并 `fsync`，且校验 `dir_fd` + `O_NOFOLLOW` + `fstat`、拒绝活动/未知 `ota-state.json`、`flock` 共享锁及 `O_CREAT|O_EXCL` sidecar）核验恢复；后续切换 LAN OTA 服务前若 SSH 可达亦先校验平板 ESP 状态。
+- **客户端改进（2，Python `ota-system/client/unixnu-ota.py` 与 Swift `ota-system/gui/`，保持默认 fail-closed，`Not run on hardware`）**：
+  - 精确差异诊断：`_format_version_file_mismatches` / `formatVersionFileMismatches` 列出全部不匹配/缺失/缺键/多余文件及 12 位（冲突时全长）SHA-256；仅当 `EFI/UniXNU/unixnu.toml` 唯一不一致时抛 `OnlyTomlModifiedError` / `ModifiedConfigError` 并提示 `--allow-modified-config`（二进制载荷或 `initrd` 不一致绝不放行）。
+  - 可选 `--allow-modified-config`（CLI 仅允许配合 `update`/`--update`，GUI 在仅 `unixnu.toml` 变动时二次弹窗确认并绑定快照哈希）：单次读取并绑定 `bound_toml_sha` / `confirmedModifiedTomlSha`（兼容校验 → GUI 确认 → sidecar → 备份 → 写入全链路一致）；严格校验修改后的 TOML（`allow_legacy_dup_persist=False`）；保留初始 `original_toml_sha256` 与 `config_modified=true` 并写入 `Payloads.prev/ota-backup.json` 保持回退自洽；`O_CREAT|O_EXCL|O_NOFOLLOW` + `fsync` 另存/按摘要幂等复用 `unixnu.toml.bak-pre-ota-*`（含复用备份分支补齐），并将 sidecar 字节计入原始/gzip/正向/回退空间预算及后置复核（含 `post_sidecar_reclaim`）；持久化授权要求真布尔 `allow_modified_config=true`、`tx_id`、`target_version`、`manifest_sha256` 与完整 `source_identity`。
+- **验证与审查**：
+  - Codex（`gpt-6.3-astra xhigh`）：R1 `3B/6M/5m` → R2 `1B/5M/0m` → R3 `1B/1M/0m` → R4 **`VERDICT: PASS (0B/0M/0m)`**。
+  - 构建与主机测试：`ota-system/gui/build-app.sh` 重编并签名通过（无受限标记）；`ota-system/tests/test_ota_modified_config.py`（6/6，含严格 TOML、重复修改溯源、持久化授权绑定、`factory`/空白/负/布尔 `version_epoch`、异常 `phase`、sidecar 碰撞、CLI 参数约束）；`test_09_production_binary_isolation_and_diag_safety` 通过。
+- **注意**：`ota-system/` 当前未纳入根仓库 git 追踪，仅 `scripts/ota-esp-check.py` 与 `HANDOFF.md` 在根仓库提交；平板仍需先恢复原版 `unixnu.toml`（或拷贝新版 `UniXNU Updater.app`）再升级 `0.0.4`，并等待平板可达 SSH 后部署 `sheng-lid-lock` 及验收 `dpu-layers=4`。
+
 ### 0-sync004-lid-lock-20261226. `0.0.4`（合入 `GopFramebuffer 24c53d0`）已打包切至 LAN OTA，`scripts/lid-lock/` 已过 Codex R5 `PASS (0B/0M/1m)` 并提交 `5ca0fc7`（`Not run on hardware`）
 
 - **`0.0.4-private-full` 构建、审计与 OTA 切换（`Not run on hardware`）**：
