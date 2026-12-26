@@ -2,6 +2,31 @@
 
 更新于 2026-12-26
 
+### 0-sync003-built-20261226. `0.0.3`（`sync-20261226/`，修复 DPU 9.0 `CTL_1` 停止卡死）已通过 Codex R2 `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
+
+**实机 `0.0.2` 已验证外接 HDMI 一线通从「无信号」前进到「白灯亮屏、背光点亮黑屏」，只读诊断定位到 `dpDpuStopLocked()` 在 `CTL_FLUSH` 前先清零 `CTL_INTF_ACTIVE`/`CTL_INTF_MASTER` 导致 `CTL_FLUSH` 永久卡在 `0xc0926400`。已修复并通过主机 ASan/UBSan + TSan 与独立 `gpt-6.3-astra` xhigh Codex R2 `VERDICT: PASS (0B/0M)`，已完成 `0.0.3` RELEASE 构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.3-private-full/`）。** 局域网 OTA 服务（端口 `18733`，PID `83282`）仍停留在 `0.0.2-private-full`，待用户同意后再切换至 `0.0.3-private-full`。
+
+- **实机 `0.0.2` DP 一线通只读诊断（`On hardware`，2026-12-26 10:48–10:50）**：
+  - 硬件：USB-C 转 HDMI 拓展坞，显示器 `SKY F27G67Q Pro`（`EDID 384 B`、`modes=3`: `2560x1440@60/144/120`）；显示器电源灯白色常亮、背光点亮黑屏。
+  - `kern.unixnu_dp_status`：`aux ok=73 err=0`、`dpcd=1(rev=0x12 rate=540000 lanes=4)`、`link trained=0(cr=1 eq=1 v=1 p=1) rate=270000 lanes=4 ready=1(0x403)`、`dpu active=1 dual=0 flips=0 frames=4626 -> 4759 -> 10930 -> 11235`（5 秒约 `61.0 Hz`）、`vblanks=1`、`ext conn=1 2560x1440@60 val=0/1(r1) flip=0/0 vsync=0 hp=1`、`dbg ctl1=c0926400/0/0 i0=1/1 q=1/1/1/0/0`。
+  - `ioreg -r -c ShengExternalDisplay -l`：`DisplayWidth=2560`、`DisplayHeight=1440`、`DPTimingModeId=2000`、`IOPowerManagement.CurrentPowerState=1`（`IOMFB power info panel/controller=No` 与正常内屏 `NativeLegacyDisplay` 一致）；WindowServer 附着 2 个 `IOMobileFramebufferUserClient`。
+  - 根因（`hp=1`、`ext conn=1`、`dbgHpRep=1`、`DPTimingModeId=2000` 证明启动后触发了 `setDigitalOutMode()`）：`dpDpuStopLocked()` 在 `CTL_FLUSH` 前先清零 `CTL_INTF_ACTIVE (0x0f4)` 与 `CTL_INTF_MASTER (0x134)` 且未写 `CTL_START (0x01c)`，在 SM8550 DPU 9.0 上会立即断开 `CTL_1` 与 `INTF_0` 的帧触发，导致 `CTL_FLUSH` 在 11,235 帧后仍冻结在 `0xc0926400`，`vblanks=1`、`flips=0`、`stopPending=true`、`quiescePending=true` 永久死锁。
+- **修复提交与交叉审核（`sync-20261226/UniXNU-sheng` @ `5d7e0169a590a2a2e0c372d93ad194b24d2e4f6c`，零 AI 署名、未 push）**：
+  - `fix(dp): use two-stage CTL_1 stop with CTL_SW_RESET and CTL_START`：对照主线 Linux `drivers/gpu/drm/msm/disp/dpu1/{dpu_hw_ctl.c,dpu_encoder.c,dpu_encoder_phys_vid.c}` 改为两阶段停止——阶段 1 保持 `CTL_INTF_ACTIVE`/`CTL_INTF_MASTER` 与 `MERGE_3D_2` 有效，只清层/取数并刷 `DMA4|LM4|CTL`（双 LM 加 `DMA5|LM5`），若 `INTF_0` 在入口或重试间隙已停用/空闲则转入恢复路径；阶段 2 待 `INTF_0` 停止空闲后写并轮询确认 `CTL_SW_RESET (0x030)`（超时保留所有权、时钟与 `dpuActiveFlag`、不重复下发复位），恢复 `CTL_TOP=0xf0000000`，清 `MERGE_3D_2`/`LM_5`/`CTL_INTF_ACTIVE`/`CTL_INTF_MASTER`/`INTF_MUX`，刷 `LM4|LM5|MERGE3D|PERIPH|INTF|CTL` 并触发 `CTL_START=1`；新增单次诊断日志（`dpuStopTimeoutLogged` 位掩码）与 `dbg` 扩展字段 `CTL_INTF_MASTER`/`dpuDetachLatched`。
+  - Codex R1 检出 `M1`–`M3`/`m1`（忽略复位超时、阶段 2 漏 `LM4|LM5`、重试间隙 `INTF_0` 停用未恢复、mock 时序校验过松），已全部修复；Codex R2 **`VERDICT: PASS (0B/0M)`**（仅 1 条测试侧 minor `m2`：mock 尚未拦截复位完成前/START 之后的子 flush 写入，生产写序列已确认正确）。
+- **主机验证（均已通过；`Not run on hardware`）**：
+  - `check-sheng-dp-pipe-host.py`（ASan/UBSan）：`PASS sheng dp pipe: 31854 checks`
+  - `SHENG_DP_TSAN=1 check-sheng-dp-pipe-host.py`（TSan）：`PASS sheng dp pipe: 31854 checks`
+  - `check-sheng-dp-host.py`：`sheng_dp_core_host` `302` C / `302` C++、pipe `31854`、`ShengExternalDisplay`（ASan/UBSan）、`check-legacy-display-abi-host.py`（`483` 槽 / `219` 绑定 / `195` 导入）
+  - `check-log-formats.py`：`PASS log formats: 173 IOLog calls pass a literal format`
+- **`0.0.3` 构建、离线审计与 OTA 打包（`BUILD_RC=0`，`Not run on hardware`）**：
+  - 输出：`/Volumes/UniXNUBuild/sheng-macos27-merged-20261226-sync003`（APFS 克隆自 `sync002`，运行库克隆 `~/Library/Caches/merged-20261226-sync003-rt`；构建期临时拷入的 9 个本机策略文件已 `git checkout` 还原，`sync-20261226/UniXNU-sheng` 干净；`sync002` 与 `0.0.1` 基线保持未动）。注：`Ath12kWifi`（`3c88f0102979`）与 `QcomDwc3`（`cea6ab39ae79`）固定取自 `fulltest-deps-20261221/`，其余模块与 `0.0.2` 一致。
+  - `boot.img`：`91,664,384 B`（`251678be086335e1f6c0734bc73e54c3e545bae0347d305099ebf3b8a5ef10c3`，`SHENG_RAM_GB=12`）；`payload.img`：`268,435,456 B`（`a0919a8fc1af8dfafeb1443bb5ae129c6a478ce0a0273518c3dfe019ad58ecd9`）；`kernel.macho`：`147,275,776 B`（`a146fe943e4debe413e8057b30c1c0d4ee502a52b8b1c433a137160658ae56d5`）；运行库输入与 `0.0.2` 完全一致（`data_ramdisk=39f9ad3f...`、`trust_cache=4e4fe81c...`、`gpu_addon=434c435c...`）。
+  - `unixnu.toml`：`default=xnu`，`args` **992 B ≤ 1000 B**，`dp=3` 唯一，`dpu-layers=1`，`gpu-acd=1`，`gpu-ifpc=1`，默认项无 `data-reset=`。
+  - `kernel.macho` 符号与字符串：全部强符号（`_NativeAdrenoGpuContextSetOobHooks`、`_native_adreno_clear_ubwc_by_anchor`、`_native_adreno_clear_ubwc_surface`、`_native_adreno_display_wake_info`、`_sheng_dp_hotplug_owner`、`_sheng_display_standby_mmio_ready`）与 3 个弱背光默认桩均在；含 `dbg ctl1=%x/%x/%x/%x i0=%x/%x q=%u/%u/%u/%u/%u/%u`、`sheng dp: dpu stop timeout d=%u ctl1=%x/%x/%x/%x i0=%x/%x`、`sheng dp: dpu ctl1 reset timeout rst=%x`。
+  - OTA：`ota-system/releases/0.0.3-private-full/`（`version=0.0.3`、`version_epoch=1`、`base_os="macOS 27.3 (26C5035r)"`、`mode=private-full`、`source.commit=5d7e0169a590a2a2e0c372d93ad194b24d2e4f6c`、`required_vroot_sha256=6e8ac799a419768077b86d85566b9f4e535f13b2bec38d62b4432e81f01a99f5`、`initrd_sha256=39f9ad3f...`、`ota-0.0.3.tar.gz` `74,557,564 B` / `a07c5e784a1137c1838402957b051ad80ef6f2107b23694436f34f983e374f49`、`manifest.json` `3,233 B` / `b9b2926081d03d587292bb946292ad6adce58dcb20037c8cf8ccfd51583af7a1`），`ota-publish.py verify` Ed25519 签名与 SHA-256 自检通过。
+- **下一步（待用户授权）**：切换局域网 OTA 服务至 `0.0.3-private-full` 并在平板升级实测——重点确认外接 HDMI 一线通正常出画、`2560x1440@60/120/144` 模式切换（双 LM `dual=1` + `540000` HBR2 重训）、`vblanks`/`flips`/`dbg ctl1`、以及同驱动跨版 `0.0.2 → 0.0.3` `icon-cache-build` 是否保持不重写；随后复测合盖睡眠/唤醒与方案 B 充电温控。
+
 ### 0-sync002-built-20261226. `0.0.2`（`sync-20261226/`，含上游合入 + IFPC OOB 接入 + DP 一线通修复）已完成 Codex `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
 
 **5 个仓库全部通过独立 `gpt-6.3-astra` xhigh Codex 交叉审查 `VERDICT: PASS (0B/0M)`，已完成 `0.0.2` RELEASE 整核构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线符号/清单审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.2-private-full/`）。** 局域网 OTA 服务（端口 `18733`）已从旧 `0.0.1`（PID `69638`，已停）切换至 `0.0.2-private-full`（PID `83282`）；平板尚未更新（`Not run on hardware`）。`dpu-feat-int-20261225/`（`0.0.1` 基线）保持未动用于回退。WSL 7 仓镜像已通过 `bash scripts/wsl-ci/wsl-ci.sh sync-repos` 同步恢复成功。
