@@ -4,7 +4,7 @@
 
 ### 0-sync003-built-20261226. `0.0.3`（`sync-20261226/`，修复 DPU 9.0 `CTL_1` 停止卡死）已通过 Codex R2 `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
 
-**实机 `0.0.2` 已验证外接 HDMI 一线通从「无信号」前进到「白灯亮屏、背光点亮黑屏」，只读诊断定位到 `dpDpuStopLocked()` 在 `CTL_FLUSH` 前先清零 `CTL_INTF_ACTIVE`/`CTL_INTF_MASTER` 导致 `CTL_FLUSH` 永久卡在 `0xc0926400`。已修复并通过主机 ASan/UBSan + TSan 与独立 `gpt-6.3-astra` xhigh Codex R2 `VERDICT: PASS (0B/0M)`，已完成 `0.0.3` RELEASE 构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.3-private-full/`）。** 局域网 OTA 服务（端口 `18733`，PID `83282`）仍停留在 `0.0.2-private-full`，待用户同意后再切换至 `0.0.3-private-full`。
+**实机 `0.0.2` 已验证外接 HDMI 一线通从「无信号」前进到「白灯亮屏、背光点亮黑屏」，只读诊断定位到 `dpDpuStopLocked()` 在 `CTL_FLUSH` 前先清零 `CTL_INTF_ACTIVE`/`CTL_INTF_MASTER` 导致 `CTL_FLUSH` 永久卡在 `0xc0926400`。已修复并通过主机 ASan/UBSan + TSan 与独立 `gpt-6.3-astra` xhigh Codex R2 `VERDICT: PASS (0B/0M)`，已完成 `0.0.3` RELEASE 构建（`dpu-layers=1`、`SHENG_RAM_GB=12`）、离线审计及 Ed25519 签名 OTA 打包（`ota-system/releases/0.0.3-private-full/`）。** 局域网 OTA 服务（端口 `18733`）已从 `0.0.2-private-full`（PID `83282`，已停）切换至 `0.0.3-private-full`（PID `8263`，`PPID=1`，本机 `manifest.json` / `manifest.json.sig` / `ota-0.0.3.tar.gz` 均 HTTP 200）；平板尚未升级（`Not run on hardware`）。
 
 - **实机 `0.0.2` DP 一线通只读诊断（`On hardware`，2026-12-26 10:48–10:50）**：
   - 硬件：USB-C 转 HDMI 拓展坞，显示器 `SKY F27G67Q Pro`（`EDID 384 B`、`modes=3`: `2560x1440@60/144/120`）；显示器电源灯白色常亮、背光点亮黑屏。
@@ -25,7 +25,7 @@
   - `unixnu.toml`：`default=xnu`，`args` **992 B ≤ 1000 B**，`dp=3` 唯一，`dpu-layers=1`，`gpu-acd=1`，`gpu-ifpc=1`，默认项无 `data-reset=`。
   - `kernel.macho` 符号与字符串：全部强符号（`_NativeAdrenoGpuContextSetOobHooks`、`_native_adreno_clear_ubwc_by_anchor`、`_native_adreno_clear_ubwc_surface`、`_native_adreno_display_wake_info`、`_sheng_dp_hotplug_owner`、`_sheng_display_standby_mmio_ready`）与 3 个弱背光默认桩均在；含 `dbg ctl1=%x/%x/%x/%x i0=%x/%x q=%u/%u/%u/%u/%u/%u`、`sheng dp: dpu stop timeout d=%u ctl1=%x/%x/%x/%x i0=%x/%x`、`sheng dp: dpu ctl1 reset timeout rst=%x`。
   - OTA：`ota-system/releases/0.0.3-private-full/`（`version=0.0.3`、`version_epoch=1`、`base_os="macOS 27.3 (26C5035r)"`、`mode=private-full`、`source.commit=5d7e0169a590a2a2e0c372d93ad194b24d2e4f6c`、`required_vroot_sha256=6e8ac799a419768077b86d85566b9f4e535f13b2bec38d62b4432e81f01a99f5`、`initrd_sha256=39f9ad3f...`、`ota-0.0.3.tar.gz` `74,557,564 B` / `a07c5e784a1137c1838402957b051ad80ef6f2107b23694436f34f983e374f49`、`manifest.json` `3,233 B` / `b9b2926081d03d587292bb946292ad6adce58dcb20037c8cf8ccfd51583af7a1`），`ota-publish.py verify` Ed25519 签名与 SHA-256 自检通过。
-- **下一步（待用户授权）**：切换局域网 OTA 服务至 `0.0.3-private-full` 并在平板升级实测——重点确认外接 HDMI 一线通正常出画、`2560x1440@60/120/144` 模式切换（双 LM `dual=1` + `540000` HBR2 重训）、`vblanks`/`flips`/`dbg ctl1`、以及同驱动跨版 `0.0.2 → 0.0.3` `icon-cache-build` 是否保持不重写；随后复测合盖睡眠/唤醒与方案 B 充电温控。
+- **下一步（待用户升级平板后验收）**：在平板 `UniXNU Updater.app` 升级至 `0.0.3` 后实测——重点确认外接 HDMI 一线通正常出画、`2560x1440@60/120/144` 模式切换（双 LM `dual=1` + `540000` HBR2 重训）、`vblanks`/`flips`/`dbg ctl1`、以及同驱动跨版 `0.0.2 → 0.0.3` `icon-cache-build` 是否保持不重写；随后复测合盖睡眠/唤醒与方案 B 充电温控。
 
 ### 0-sync002-built-20261226. `0.0.2`（`sync-20261226/`，含上游合入 + IFPC OOB 接入 + DP 一线通修复）已完成 Codex `0B/0M`、RELEASE 构建、离线审计与 OTA 打包（`Not run on hardware`）
 
