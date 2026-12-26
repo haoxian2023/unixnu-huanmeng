@@ -10,7 +10,13 @@
   - **外接 DP/HDMI（PASS）**：`SKY F27G67Q Pro` 正常出画并切换至 `mode[2] 2560x1440@120`（`DPTimingModeId=2002`），`aux ok=118 err=0`、`link trained=1(cr=1 eq=1 v=1 p=1) rate=540000 lanes=4 ready=1(0x401)`、`dpu active=1 dual=1 ubwc=1 flips=976 uflips=968 uerr=0(0) frames=14132 vblanks=37838 ur=0`、`ext conn=1 2560x1440@120 val=970/1(r1) flip=970/970 hp=1`、`dbg ctl1=0/30/1/1 i0=1/1 q=0/0/0/1/1/0`（6 字段确认运行 `0.0.3`；`uname -v` 时间戳复用 `0.0.2` 缓存 `xnu-work`）。
   - **语义化图标缓存哈希（PASS）**：`/private/var/db/unixnu/icon-cache-build` 时间戳仍为 `Dec 26 10:43:36 2026`（`0.0.2` 首次写入），`0.0.2 → 0.0.3` 启动（`11:38`）未重写。
   - **内屏 `dpu-layers=1` 基线（PASS）**：`NativeLegacyDisplay` `IOMFBNumLayers.MaxNumLayers=1`、`ShengExternalDisplay` `MaxNumLayers=1`；`kern.unixnu_disp_diag` 显示 `[dpu9 layers] n=0/1/2/3/4 present=0/3696/0/0/0 latched=0/3696/0/0/0`、`[dpu9 ubwc] pres=3696 full=11 flips=3687 uerr=0 last=0 reg=3`、`[mfb c2] ... col=3696/3696 dsi=3696/3696 err=0x0`、`[mfb scan] chk=3503 hand=3503 ovl=0`、`[mfb lag] -2=0 -1=1711 0=1840 +1=122 +2=5 +3=3 4+=14 unk=0`。
-  - **待测**：内屏 `dpu-layers=2` → `dpu-layers=4`（含与外接 DP `dp=3` 并行触发 `sheng_dpu9_release_dma45()`）、合盖睡眠/唤醒、方案 B 充电温控。
+  - **实机 `dpu-layers=2` 验收（PASS，`On hardware`，2026-12-26 12:04，`uptime 3 mins`，未测睡眠 `sleeps=0`）**：
+    - 注：平板走 Sharky 双系统引导菜单（`sharky-boot.cfg` + `uefi_ring.log`），菜单不展示 `unixnu.toml` 中额外 `[[entry]]` 项，因此直接改默认 `xnu` 项的 `dpu-layers` 逐档测试（原件备份于 `/Volumes/WINESP/EFI/UniXNU/unixnu.toml.bak-003-dpu1`）。
+    - `NativeLegacyDisplay`：`MaxNumLayers=2`、`CursorPlane=1`、`IOMFBCompressionSupport=1`、`IOMFBDisableFlip=Yes`；`ShengExternalDisplay`：`MaxNumLayers=1`。
+    - `[dpu9 layers] n=0/1/2/3/4 present=0/3043/2188/0/0 latched=0/3043/2188/0/0`（2 层 `2188/2188` 全量 latch）、`[dpu9 ubwc] pres=5231 full=395 flips=5221 uerr=0 last=0 reg=3`、`[mfb c2] col=5231/5231 dsi=5231/5231 err=0x0`、`[mfb scan] chk=2191 hand=2191 ovl=0`、`[direct scanout] latch>50ms=0 max=8478us mean=7029us waits>=250ms=0`、`[disp underrun] i1=0 i2=0`、`[swap stats] 5231/5231/5231`（注：`[mfb lag] unk=388`、`4+=57`）。
+    - 外接 DP 并行与热拔出：跑通 `2560x1440@120` `dual=1 ubwc=1 flips=349/349 uflips=346 uerr=0 ur=1 vblanks=16580`，拔出后 cleanly 归位 `hp=2 ext conn=0 stage=1 aux_cbcr=0x80000000 dbg q=0/0/0/0/0/0`（验证 `0.0.3` 两阶段 `CTL_1` 停止热拔出路径通过）。
+    - `[gpu ifpc] en=1 active=1 off=2168 on=2744 ffail=0 irqto=0 pauses=71 resumes=71`、`[gpu acd] ok=1`、待机温度 `47–50°C`、`icon-cache-build` 仍 `Dec 26 10:43:36`。
+  - **待测**：内屏 `dpu-layers=4`（含与外接 DP `dp=3` 并行触发 `sheng_dpu9_release_dma45()`）、合盖睡眠/唤醒、方案 B 充电温控。
 
 - **实机 `0.0.2` DP 一线通只读诊断（`On hardware`，2026-12-26 10:48–10:50）**：
   - 硬件：USB-C 转 HDMI 拓展坞，显示器 `SKY F27G67Q Pro`（`EDID 384 B`、`modes=3`: `2560x1440@60/144/120`）；显示器电源灯白色常亮、背光点亮黑屏。
