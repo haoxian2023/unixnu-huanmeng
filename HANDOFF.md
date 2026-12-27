@@ -1,6 +1,24 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新于 2026-12-26
+更新于 2026-12-27
+
+### 0-p1-p5-sync-20261227. P1–P5 跨仓加固 3/4 已通过独立交叉审查并推送至个人 GitHub fork，`GopFramebuffer` 正在收口（`Not run on hardware`）
+
+- **已通过独立交叉审查（`0B/0M`）、本地提交并同步至 `zus12873/*` 的 3 仓（均在 `sync-20261226/`，零 AI 署名，`Not run on hardware`）**：
+  - `Adreno740`（`feat/sync-20261226` @ `c93629d8d5370a856abf6250d095b3f162a1ac4e` → `zus12873/Adreno740`）：`fix(scanout): return aborted on canceled display waits and add UBWQ companion query`（9 文件 `+954/-21`）。独立审查 R9b **`PASS (0B/0M/0m)`**；ASan/UBSan `-O2 -DNDEBUG` 主机测试 **29 PASS / 0 FAIL / 2 SKIP**（`test_gmuconfig`、`test_gmuplatform`），`NativeAdrenoUserClient.cpp` `-Wall -Wextra -Werror` 通过；含 28 字节只读 `"UBWQ"` 跨进程伴随缓冲查询协议。
+  - `NativeMetal`（`feat/sync-20261226` @ `945b01412d02930ef6b06cb7f7a6a8249ee639e4` → `zus12873/NativeMetal`）：`fix(v2): handle canceled display scanout waits and harden UBWC companion lifecycle`（7 文件 `+6643/-851`）。独立审查 Part 1 **`0B/0M/0m`** + Part 2 R10c-2 **`0B/0M/5m`**（5 项非阻塞 minor）；Rust `backend-xnu-adreno` **25 PASS**、`native-metal-v2-ffi` **44 PASS**、ObjC 运行时测试 **56 PASS**（`-Wall -Wextra -Werror`），149 项 FFI 声明与 25 个 `#[repr(C)]` 结构 100% 一致。
+  - `UniXNU-sheng`（`feat/sync-20261226` @ `76e1e383bf4f1bd70427ab71edbd2324e55fbff6` → `zus12873/UniXNU-sheng`）：`fix(display,sleep): harden sleep-wake standby, DP pipe teardown, and UBWQ query`（27 文件 `+8649/-486`，无任何本地策略文件）。独立审查 R25b **`PASS (0B/0M/6m)`**（生产路径 100% PASS，6m 仅限 debug `sheng_dp_control()`）；主机测试全绿：`check-sheng-dp-pipe-host.py` 54,450 项（ASan/UBSan + TSan）、`check-sheng-dp-host.py`、`check-display-standby-host.py`、`check-panel-power-host.py`、`check-sleep-system-host.py`、`check-dpu9-backend-host.py`（含 `"UBWQ"`）、`check-backlight-curve-host.py`、`check-log-formats.py`、`sheng_sleep_host.c`、`lid_clamshell_host.c` 及全部 8 项 `arm64e -mkernel -Wall -Wextra -Werror` 独立编译。
+- **同步推送其余 3 仓既有已提交基线至 `zus12873/*`**：
+  - `UniXNU`（`feat/sync-20261226` @ `ea5c9467` → `zus12873/UniXNU`）
+  - `UniXNU-sm8550-common`（`feat/dpu-int-20261225` @ `e19e322` → `zus12873/UniXNU-sm8550-common`）
+  - `GopFramebuffer`（`feat/sync-20261226` @ `24c53d0` → `zus12873/GopFramebuffer`；仅推送已提交基线，未动 P1–P5 工作区）
+- **当前唯一未提交仓：`sync-20261226/GopFramebuffer`（P1–P5 收口中）**：
+  - R20a（`7B/4M/2m`）→ 统一锁序 DAG（`workLoopGate -> gStandbyNotifyLock -> gBlankIntentLock -> lifecycleLock`）、单一离门 `wait_awake()`（删除 `hasActiveProviderBarrier()`）、`PmCallGuard` 与 `WakeStatus` 三态后，R21a 收敛至 **`2B/6M/2m`**（9/15 已关闭）。
+  - 当前正由审修协作者直接修复剩余 `2B/6M/2m` 并运行全量主机/TSan/483-slot `arm64e` ABI 套件；完成后立即做独立交叉审查，通过 `0B/0M` 后本地提交并同步推送到 `zus12873/GopFramebuffer` `feat/sync-20261226`。
+- **后续队列（待 `GopFramebuffer` 收口后依次推进）**：
+  1. 以独立本地提交合入开放上游 PR 修复并做局部主机测试 + 交叉审查：`UniXNU-sheng#325`（`WifiProbe.cpp`）、`UniXNU-sheng#294`（`ShengBattery.cpp` `WillSleep` 切 `CHG_ONLY`）、`UniXNU-sheng#291` + `GopFramebuffer#21`（`disp_standby=3` `mmioUsers` 排空与 `clocksGated` 守卫）；`UniXNU-sheng#290`（`UCSI SET_UOR(DFP)` 默认开启）与 Chrome 暂停视频 8×4 花屏 `ib_writer.cpp` 修复待用户确认后决定是否并入。
+  2. 整包构建、离线审计并打包 `0.0.5` OTA（保留 `0.0.1`/`sync002`/`sync003` 不动、`kernel_args <= 1000 B`、构建后还原 `UniXNU-sheng` 策略文件、核验静态 `arm64e` XnuPrelink 链接与 Ed25519 清单）。
+  3. 待 `0.0.5` 实机验收后，恢复挂起的 `scripts/lid-lock/`（`5ca0fc7`）部署与 `dpu-layers=4` 实机测试矩阵。
 
 ### 0-macos-locationd-20261226. macOS 27.3 定位服务（`locationd`）修复已实现并通过 5 轮独立只读交叉审查 `PASS (0B/0M/2m)`（`Not run on hardware`）
 
