@@ -2,6 +2,33 @@
 
 更新于 2026-12-27
 
+### 0-macos-dynamic-island-20261227. macOS 27.3 内建屏灵动岛（Dynamic Island）用户可控开关已完成全栈实现、独立交叉审查 `PASS (0B/0M)` 及三仓 `./scripts/pr-ci-gate.sh` 全绿（`Not run on hardware`）
+
+- **上游查重（查过，没有）**：同步 `git fetch --all` 与 `gh search prs --owner UniXNU` 核查 `UniXNU/*`（含 `UniXNU`、`UniXNU-sheng`、`NativeMetal`、`LLM-Docs`）、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`（关键词 `artwork-device-subtype`、`partially-occluded-display`、`CenterHUD`、`Dynamic Island`、`dynamic-island`），确认上游尚无 macOS 27.3 内建屏灵动岛开关控制器或配套用户态实现。
+- **架构与设计定稿**：[`docs/superpowers/specs/2026-12-27-macos-dynamic-island-toggle-design.md`](docs/superpowers/specs/2026-12-27-macos-dynamic-island-toggle-design.md)（9 轮独立只读交叉审查 **`PASS (0B/0M/0m)`**）。保持 `profile.toml` 与 `FairPlayIdentity.*` 零改动（保护 `Photos.app` HDR 不变量），`PE_builtin_boot_args` / `board.toml` `+0 B`；每次开机在 Data 卷挂载且 `/private` firmlink 就绪后、`launchd` 启动前，经 `vnode_lookup("/private")` + `vnode_lookupat(NOFOLLOW)` + 先验 `vnode_vtype()==VREG` + `vn_rdwr` 读取 `/private/var/db/unixnu/dynamic-island/state`（零 `vnode_open`、零 `scratch` 页触碰、零 ESP 访问、零系统缓存删除），并在单次 `IORegistryEntry::runPropertyAction`（`PLOCK`）内原子保留或移除 `IODeviceTree:/product` 的 `artwork-device-subtype` 与 `partially-occluded-display`（保留原始 4 字节 `OSData` 支持失败回滚），只读 `kern.unixnu_dynamic_island` / `kern.unixnu_dynamic_island_diag` 导出状态；可选调试覆盖 `dynamic-island=0|1`（`PE_parse_boot_arg_str` 16 字节防截断缓冲）。
+- **三个独立隔离 PR 工作树（均已本地提交、零 AI 署名、未推送，均已通过 `./scripts/pr-ci-gate.sh --fetch`）**：
+  - `UniXNU-sheng-pr-dynamic-island`（分支 `feat/macos-dynamic-island-toggle`，基线 `upstream/main` `82b9ecf61bb4509fd69581cc8e160cc4a2e81272`）：
+    - 代码提交 `79a100176c65fb40d16658e525d9b1b59ae38ae6`：`feat(display): add macOS Dynamic Island pre-launchd boot toggle and read-only sysctls`（新增 `package/ShengDynamicIslandPolicy.h`、`ShengDynamicIslandBootReader.h`、`ShengDynamicIsland.cpp`、`scripts/check-dynamic-island-host.py`；改动 `package/BootWatchdogPolicy.c`、`BootDiagExport.c`、`scripts/build-gop-legacy-display-27.py`、`scripts/build-boot-progress.py`）。
+    - 证据提交 `7a89f0ddb93deb35213ee804860800f3f6e166bd`：`docs(porting): record macOS Dynamic Island toggle host evidence`（更新 `porting.toml` `display`/`keyboard`/`usb`/`diagnostics` 4 区域，含精确 40 位 `revision`）。
+    - `./scripts/pr-ci-gate.sh UniXNU-sheng UniXNU-sheng-pr-dynamic-island --fetch` → **`STATUS: PASS`**（`porting-record.py check` 19 区域 `rc=0`；macOS `[4/6]` ASan/UBSan `183 C11 + 183 C++17 + 299 controller + 35 bridge` PASS；WSL Docker RUN #58 `hygiene` / #59 `unixnu-sheng-porting-record` / #60 `unixnu-sheng-host` `pass=15 fail=0 skip=3`，Linux Docker 实跑 `check-dynamic-island-host.py` 输出 `PASS:`）。
+  - `UniXNU-pr-dynamic-island`（分支 `build/track-dynamic-island-headers`，基线 `ef97191f9624513d043f72de91f778d8e3f4f3d3`，提示 `upstream/main` 现为 `988d8affbe86` 领先 4 提交，提 PR 前先 rebase）：
+    - 提交 `517c7df438718b9564e2d5cc5ceed87c84c20717`：`build(sheng): track Dynamic Island policy and boot reader headers`（改动 `scripts/build-sheng-source-storage.py`，保留向后兼容守卫）。
+    - `./scripts/pr-ci-gate.sh UniXNU UniXNU-pr-dynamic-island --fetch` → **`STATUS: PASS`**（WSL Docker RUN #61 `hygiene` / #62 `unixnu-core-host`）。
+  - `LLM-Docs-pr-dynamic-island`（分支 `docs/sheng-macos-dynamic-island-toggle`，基线 `upstream/main` `90f1a318c1b2115baa73c440e25f8c87bf5b1868`）：
+    - 提交 `341899780f2452a1ee10883a39929c0b8bbd5c79`：`docs(sheng): document macOS 27.3 Dynamic Island toggle progress and boot arg`（同步更新中/英 `native-metal/TODO_TRACKER.md` 与 `m2v/GPU_BOOT_ARGS_REFERENCE.md` §9，Draft 状态、零长破折号、固定 `xnu-12377.121.6` `ac9718fb` 源码链接、`Not run on hardware`）。
+    - `./scripts/pr-ci-gate.sh LLM-Docs LLM-Docs-pr-dynamic-island --fetch` → **`STATUS: PASS`**（WSL Docker RUN #63 `hygiene`）。
+- **用户态工具链与根仓 CI 门禁（`scripts/dynamic-island/` 15 源文件 + `.gitignore` + `scripts/pr-ci-gate.sh` + `scripts/wsl-ci/ci_server.py`）**：
+  - 实现 `DynamicIslandCore.{h,c}`、CLI `sheng-dynamic-island.c`、LaunchDaemon `sheng-dynamic-islandd.c`、Swift 设置应用 `Dynamic Island.app` 与独立菜单栏代理 `DynamicIslandMenuBar.app`（`gui/Sources/{SharedClient,SettingsAppMain,MenuBarAgentMain}.swift`、`make-icon.py`、2 份 `Info.plist`）、2 份 `launchd` plist、`build.sh`（arm64 Mach-O ×4 + 由内向外 `codesign --verify --deep --strict`）、事务化 `deploy-to-tablet.sh`（含原子交换、Stage A–D 回滚与 6 步收敛 `--uninstall`）及 `check-dynamic-island-userland-host.py`（`.gitignore` 忽略 `/scripts/dynamic-island/build/`）。
+  - 根仓 `scripts/pr-ci-gate.sh` `[4/6]` 与 `scripts/wsl-ci/ci_server.py`（已同步并重启 WSL `unixnu-ci.service`）均强制校验特性工作树存在 `check-dynamic-island-host.py` 且同时满足 `exit 0` 与 `^PASS:`（兼容旧基线跳过）。
+- **独立交叉审查与主机/编译验证汇总（`Not run on hardware`）**：
+  - **内核流**：独立只读交叉审查 R3 **`PASS (0B/0M/1m)`**（外加 1 处文档路径微调已闭环）；ASan/UBSan（`183 C11 + 183 C++17 + 299 controller + 35` 真实 `DynamicIslandCore.c` 端到端桥接）、TSan（`299` 正常 + 10 ms 延迟调度）、120/120 延迟并发回归、82,944 组 C/C++ 差分诊断一致、4 项活体变异检测全捕获、6 项既有 `UniXNU-sheng` 主机测试 + 4 树形 8 遍 `check-boot-watchdog-policy.py`（`757/821/821/831 B`，`+0 B`）、`check-wn8030-host.py`（`2,848` 项）全过；真实 `arm64e` XNU 编译（`ShengDynamicIsland.cpp` 0 警告 / 0 `__mod_init_func`/`__mod_term_func`，`BootWatchdogPolicy.c`/`BootDiagExport.c` 0 新增警告）及 `-arch arm64e -mkernel -Wl,-pie -Wl,-static` 省略控制器隐藏弱桩与 `-Wl,-force_load` 强定义覆盖双路径链接通过。
+  - **用户态流**：角色反转直接重构实现 + 独立产物交叉审查 **`PASS (0B/0M/0m)`**；`build.sh`（4 个 `arm64` Mach-O + `codesign --verify --deep --strict`）、`plutil -lint`（4/4）、`bash -n`（含全部 7 个 heredoc）与 `check-dynamic-island-userland-host.py`（ASan/UBSan C Core/Daemon/CLI + Swift + 沙盒部署/回滚/卸载）全部 PASS。
+  - **实机状态**：**`Not run on hardware`**。
+- **待用户批准的下一步**：
+  1. 将 `79a10017`（及 `517c7df4`）并入 `sync-20261226/` 并随 `0.0.5` OTA 整包构建（保持 `kernel_args` `+0 B`）。
+  2. 获用户当次明确同意后，通过 RAM `fastboot boot` / OTA 引导并运行 `scripts/dynamic-island/deploy-to-tablet.sh`，在 `sheng` 上执行完整实机验收 `V0–V10`（ON/OFF 几何、`MobileGestalt`、`Photos.app` HDR、外接屏、多用户 FUS / 菜单栏、回滚与 `--uninstall`）。
+  3. 将 `UniXNU-pr-dynamic-island` rebase 至最新 `upstream/main`（`988d8affbe86`）复跑门禁，经用户授权后推送并提交 3 个 Draft PR（`UniXNU-sheng`、`UniXNU`、`LLM-Docs`）。
+
 ### 0-p1-p5-sync-20261227. P1–P5 跨仓加固 3/4 已通过独立交叉审查并推送至个人 GitHub fork，`GopFramebuffer` 正在收口（`Not run on hardware`）
 
 - **已通过独立交叉审查（`0B/0M`）、本地提交并同步至 `zus12873/*` 的 3 仓（均在 `sync-20261226/`，零 AI 署名，`Not run on hardware`）**：

@@ -244,6 +244,37 @@ elif [ "$REPO" = "UniXNU" ]; then
   else
     echo "  SKIP: scripts/music-bridge/ untouched"
   fi
+elif [ "$REPO" = "UniXNU-sheng" ]; then
+  DI_FEATURE=0
+  if compgen -G "$WT/package/ShengDynamicIsland*" >/dev/null || \
+     grep -q 'ShengDynamicIsland' "$WT/package/BootWatchdogPolicy.c" "$WT/package/BootDiagExport.c" 2>/dev/null; then
+    DI_FEATURE=1
+  fi
+  if [ -f "$WT/scripts/check-dynamic-island-host.py" ]; then
+    echo "  Running scripts/check-dynamic-island-host.py (ASan/UBSan host suite)..."
+    DI_LOG="$(mktemp)"
+    if python3 "$WT/scripts/check-dynamic-island-host.py" >"$DI_LOG" 2>&1; then
+      cat "$DI_LOG"
+      if ! grep -q '^PASS:' "$DI_LOG"; then
+        rm -f "$DI_LOG"
+        echo "FAIL: check-dynamic-island-host.py did not emit PASS:" >&2
+        exit 1
+      fi
+      rm -f "$DI_LOG"
+      echo "  PASS: check-dynamic-island-host.py"
+    else
+      DI_RC=$?
+      cat "$DI_LOG" >&2
+      rm -f "$DI_LOG"
+      echo "FAIL: check-dynamic-island-host.py exited with status $DI_RC" >&2
+      exit "$DI_RC"
+    fi
+  elif [ "$DI_FEATURE" -eq 1 ]; then
+    echo "FAIL: scripts/check-dynamic-island-host.py absent in feature-bearing worktree $WT" >&2
+    exit 1
+  else
+    echo "  SKIP: scripts/check-dynamic-island-host.py absent in legacy worktree $WT"
+  fi
 elif [ "$REPO" = "NativeMetal" ]; then
   if printf '%s\n' "$CHANGED_FILES" | grep -qE '^(objc/|src/|tools/)'; then
     echo "  NOTE: NativeMetal C++/ObjC/Metal files changed; Linux CI covers rust/schemas only."

@@ -87,7 +87,7 @@ python3 UniXNU/scripts/porting-record.py check --device UniXNU-sheng --base upst
 """,
     },
     "unixnu-sheng-host": {
-        "title": "UniXNU-sheng Host Suites (17 checks)",
+        "title": "UniXNU-sheng Host Suites (18 checks)",
         "image": BASE_IMAGE,
         "timeout": 600,
         "script": r"""
@@ -132,6 +132,11 @@ chmod +x /tmp/darwincompat/clang
 pass=0
 fail=0
 skip=0
+di_feature=0
+if compgen -G "UniXNU-sheng/package/ShengDynamicIsland*" >/dev/null || \
+   grep -q 'ShengDynamicIsland' UniXNU-sheng/package/BootWatchdogPolicy.c UniXNU-sheng/package/BootDiagExport.c 2>/dev/null; then
+  di_feature=1
+fi
 for t in \
   check-sheng-dp-host.py \
   check-display-standby-host.py \
@@ -149,10 +154,16 @@ for t in \
   check-wn8030-host.py \
   check-vmm-hide-policy-host.py \
   check-boot-watchdog-policy.py \
+  check-dynamic-island-host.py \
   check-log-formats.py; do
   if [ ! -f "UniXNU-sheng/scripts/$t" ]; then
-    echo "SKIP: $t (absent)"
-    skip=$((skip + 1))
+    if [ "$t" = "check-dynamic-island-host.py" ] && [ "$di_feature" -eq 1 ]; then
+      echo "FAIL: $t (absent in feature-bearing tree)"
+      fail=$((fail + 1))
+    else
+      echo "SKIP: $t (absent)"
+      skip=$((skip + 1))
+    fi
     continue
   fi
   echo "== $t =="
@@ -164,7 +175,24 @@ for t in \
   else
     run_cmd=(python3 "UniXNU-sheng/scripts/$t")
   fi
-  if "${run_cmd[@]}"; then
+  if [ "$t" = "check-dynamic-island-host.py" ]; then
+    di_log="/tmp/check-dynamic-island-host.out"
+    if "${run_cmd[@]}" >"$di_log" 2>&1; then
+      cat "$di_log"
+      if grep -q '^PASS:' "$di_log"; then
+        pass=$((pass + 1))
+      else
+        echo "FAIL: $t (exit 0 without ^PASS: marker)"
+        fail=$((fail + 1))
+      fi
+    else
+      rc=$?
+      cat "$di_log"
+      echo "FAIL: $t (exit $rc)"
+      fail=$((fail + 1))
+    fi
+    rm -f "$di_log"
+  elif "${run_cmd[@]}"; then
     pass=$((pass + 1))
   else
     rc=$?
