@@ -2,6 +2,30 @@
 
 更新于 2026-12-27
 
+### 0-sync005-built-20261227. P1–P5 全 4 仓与上游 PR（`#325`/`#291`/`Gop#21`）全部通过双向交叉审查并完成 `0.0.5-private-full` 构建、审计与签名打包（`Not run on hardware`）
+
+- **全量双向交叉审查 `0B/0M` 并本地提交（零 AI 署名、零策略文件、`Not run on hardware`）**：
+  - `sync-20261226/Adreno740`（`feat/sync-20261226` @ `c93629d8d5370a856abf6250d095b3f162a1ac4e`，已推 `zus12873/Adreno740`）：P1–P5（含 28B `"UBWQ"` 伴随查询），**`PASS (0B/0M/0m)`**，29/29 主机测试 PASS。
+  - `sync-20261226/NativeMetal`（`feat/sync-20261226` @ `945b01412d02930ef6b06cb7f7a6a8249ee639e4`，已推 `zus12873/NativeMetal`）：P1–P5（取消扫描等待 `-11` 与 UBWC 生命周期加固），Part 1 **`0B/0M/0m`** + Part 2 **`0B/0M/5m`**，Rust 25+44 & ObjC 56 PASS。
+  - `sync-20261226/GopFramebuffer`（`feat/sync-20261226` @ `19395dfd7380ee9cff03aab81014cd53ff794fb3`，本地已提交、待授权推送）：
+    - `6ddab55`：P1–P5（统一 `workLoopGate -> gStandbyNotifyLock -> gBlankIntentLock -> lifecycleLock` 锁序、`PmCallGuard`、`runPhysicalWakeOffGate()` 单一离门 `wait_awake()`、`WakeStatus` 三态、`gopHasCopiedDesktop` 提升与 GPU 交付提交），独立审查 R23a **`PASS (0B/0M/0m)`**，全 6 组 ASan/TSan、3 组 multilayer、6 项独立单测与 483-slot `arm64e` ABI 全绿。
+    - `19395df`：移植 `UniXNU/GopFramebuffer#21`（`DisplayMmioGuard` 包裹全部 7 处裸 `mdp[]` 访问与 `clocks_gated` 守卫），独立审查 R2 **`PASS (0B/0M/3m)`**，全 8 组 ASan/TSan + 3 项非对称弱符号链接 + `PROT_NONE` 零触碰校验全绿。
+  - `sync-20261226/UniXNU-sheng`（`feat/sync-20261226` @ `f6bc7fbded9bd43c56a21557ba4309f703859377`，`76e1e38` 已推，新增 `29ff94a`/`f6bc7fb` 待授权推送）：
+    - `76e1e38`：P1–P5（睡眠待机、DP 管线拆解、背光唤醒与 `"UBWQ"`），**`PASS (0B/0M/6m)`**，54,450+ 主机/TSan 测试 PASS。
+    - `29ff94a`：移植 `UniXNU/UniXNU-sheng#325` 并补齐跨探针共享 GCC 寄存器串行化（`WifiProbe.cpp` GDSC/时钟分支就绪/RPMh 完成校验与预链路回退、`GpuPowerProbe`/`AudioProbe`/`TouchProbe`/`AppleARMBacklight`/`KeyboardProbe` 共享 `sm8550_gcc_update32()`、`build-gop-legacy-display.py` 补齐 `Sm8550Gcc.c`）；与 `f6bc7fb` 10/6 文件严格互斥。
+    - `f6bc7fb`：移植 `UniXNU/UniXNU-sheng#291`（`gClocksGating`/`gMmioUsers` Dekker 排空、`sheng_display_standby_{clocks_gated,mmio_enter,mmio_exit}`、`ShengDpu9Backend` `DpuMmioGuard` + 延迟 stop 续传 + 首次启动锁存 `bootSrcSplit`），经独立 R4 复核 **`PASS (0B/0M/0m)`**，19 项主机/TSan 套件与 16/16 `arm64e -mkernel -Werror` 全绿。
+    - 注：`UniXNU-sheng#294` 经核对已被本地 `ShengBatterySleep.h` 完整睡眠温控状态机严格覆盖，跳过未合入。
+- **`0.0.5-private-full`（`sync005`）整包构建、静态链接验证与离线审计（`Not run on hardware`）**：
+  - 构建目录：`/Volumes/UniXNUBuild/sheng-macos27-merged-20261227-sync005`（APFS 克隆自 `sync004`，`0.0.1`/`sync002`/`sync003`/`sync004` 均未动；`--os macos-27`、`SHENG_RAM_GB=12`、`--kernel-arg gpu-acd=1 --kernel-arg gpu-ifpc=1 --kernel-arg dpu-layers=1`，`BUILD_RC=0`）。
+  - 静态 `arm64e` `XnuPrelink`（`logs/prelink.log`）：`3430 functions, 287 data of 3856 kext-facing targets; 0 conflicts; unresolved closure references: 0; stubbed functions: 0`（零弱符号 / `#306` 链接问题）。
+  - 离线符号与载荷审计：`kernel.macho` 含全部新符号（`_sheng_display_standby_{mmio_enter,mmio_exit,clocks_gated}`、`_sheng_dpu9_kick_deferred_stop`、`_sm8550_gcc_update32`、`_native_adreno_ubwc_companion_ready`、`_native_legacy_gpu_delivered` 及 `"UBWQ"`）；`gpu-build.json` `driver_rev = 945b01412d02930ef6b06cb7f7a6a8249ee639e4`（干净非 dirty，332 AIR 缓存、16K 页）；`NGPUADD2` 399 项（6/6 CoreFP `.so`）、19/19 Mach-O 严格签名且 CDHash 全入 `trustcache`；`EFI/UniXNU/unixnu.toml`（`2,649 B`，`2975ecb9e6f2...`）与 `0.0.4` 逐字节一致（`992 B ≤ 1000 B`，无 `data-reset=`）；`kernel.macho.vroot`（`6e8ac799...`）与 `scratch-data.img`（`39f9ad3f...`）与 `0.0.4` 一致。
+  - 产物 SHA-256：`boot.img` `c89a90ebc76a56744e213c2bb0949c13a21b454b2df50f226da6e0e4d459db23`；payload `kernel.macho` `242fdfa063aec180e2865f71b1565ff534a96b048ffea127dff0dc15a099ade5`；`kernel.macho.gpuaddon` `af9700f6fd15737015bd3b4b4eb23c9b84f0e79b83c4d3f2141de905c4866d79`。
+  - 签名 OTA：`ota-system/releases/0.0.5-private-full/`（`version=0.0.5`、`version_epoch=1`、`mode=private-full`、`ota-0.0.5.tar.gz` `74,670,448 B` / `71aefe165249455aeee9fc6120d8fd75d1b4537ae649af295fcc66a4092ffbca`、`manifest.json` `4347aabc...`）通过 `ota-publish.py verify`（Ed25519 + SHA-256）；构建后已还原 `sync-20261226/UniXNU-sheng` 9 份策略文件，全部子仓工作区干净；原 `0.0.4` 局域网 OTA 服务未动。
+- **待用户确认的下一步**：
+  1. 是否推送新增提交至你的 GitHub（`GopFramebuffer` `6ddab55`/`19395df`、`UniXNU-sheng` `29ff94a`/`f6bc7fb`、`unixnu-huanmeng` `HANDOFF.md`）。
+  2. 是否将局域网 OTA 服务（`0.0.0.0:18733`）从 `0.0.4` 切换至 `0.0.5-private-full` 进行实机验收（验证后再继续挂起的 `scripts/lid-lock/` 部署与 `dpu-layers=4` 测试矩阵）。
+  3. （可选）Chrome 暂停视频 8×4 花屏环境变量 A/B 测试结果（确认是否补入 `ib_writer.cpp` 修复）以及是否需要另行合入 `UniXNU-sheng#290`（默认开启 `UCSI SET_UOR(DFP)`）。
+
 ### 0-macos-dynamic-island-20261227. macOS 27.3 内建屏灵动岛（Dynamic Island）用户可控开关已完成全栈实现、独立交叉审查 `PASS (0B/0M)` 及三仓 `./scripts/pr-ci-gate.sh` 全绿（`Not run on hardware`）
 
 - **上游查重（查过，没有）**：同步 `git fetch --all` 与 `gh search prs --owner UniXNU` 核查 `UniXNU/*`（含 `UniXNU`、`UniXNU-sheng`、`NativeMetal`、`LLM-Docs`）、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`（关键词 `artwork-device-subtype`、`partially-occluded-display`、`CenterHUD`、`Dynamic Island`、`dynamic-island`），确认上游尚无 macOS 27.3 内建屏灵动岛开关控制器或配套用户态实现。
