@@ -1,11 +1,11 @@
 name: runner probe
 on: workflow_dispatch
 jobs:
-  linux:
-    runs-on: ubuntu-latest
+  macos15:
+    runs-on: macos-15
     steps:
-      - run: echo linux ok
-  macos:
-    runs-on: macos-26
+      - run: sw_vers
+  macos14:
+    runs-on: macos-14
     steps:
       - run: sw_vers
