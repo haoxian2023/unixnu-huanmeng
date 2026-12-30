@@ -5,7 +5,7 @@ jobs:
     runs-on: macos-15
     steps:
       - run: sw_vers
-  macos14:
-    runs-on: macos-14
+  macos15intel:
+    runs-on: macos-15-intel
     steps:
       - run: sw_vers
