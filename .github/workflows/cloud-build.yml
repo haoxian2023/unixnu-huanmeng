@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 350
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -56,29 +56,65 @@ jobs:
             ~/Library/Caches/Homebrew 2>/dev/null || true
           df -h /
 
+      - name: Probe toolchain environment
+        run: |
+          BREW=$(brew --prefix)
+          echo "arch=$(uname -m)"
+          echo "brew=$BREW"
+          echo "--- preinstalled LLVM candidates ---"
+          for cand in "$BREW/opt/llvm@22" "$BREW/opt/llvm" "$BREW/opt/llvm@17" "$BREW/opt/llvm@18"; do
+            if [ -x "$cand/bin/clang" ]; then
+              printf '%s -> ' "$cand"; "$cand/bin/clang" --version | head -1
+            fi
+          done
+          echo "--- xcrun clang ---"
+          xcrun -f clang || true
+          xcrun --sdk macosx --show-sdk-path || true
+          echo "--- existing tools ---"
+          for t in cmake ninja pkgconf zstd dtc mtools bison unifdef lld-link llvm-lib llvm-rc; do
+            printf '%s: ' "$t"; command -v "$t" || echo MISSING
+          done
+          xcodebuild -version || true
+          df -h /
+
       - name: Install build tools
         run: |
           BREW=$(brew --prefix)
-          echo "brew prefix: $BREW"
-          echo "arch: $(uname -m)"
-          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
+          brew install dtc mtools glslang shaderc spirv-tools bison pkgconf unifdef openssl@3 zstd blacktop/tap/ipsw lld
           {
             echo "$HOME/.cargo/bin"
             echo "$BREW/opt/bison/bin"
           } >> "$GITHUB_PATH"
-          BREW_PREFIX="$BREW" python3 - <<'PY'
-          from pathlib import Path
-          import os
-          brew = os.environ['BREW_PREFIX']
-          toolchain = Path('uefi-toolchain').resolve()
-          toolchain.mkdir(exist_ok=True)
-          for name in ('clang', 'llvm-lib', 'llvm-rc', 'lld-link'):
-              package = 'lld@22' if name == 'lld-link' else 'llvm@22'
-              (toolchain / name).symlink_to(Path(brew) / 'opt' / package / 'bin' / name)
-          with Path(os.environ['GITHUB_ENV']).open('a') as output:
-              output.write('CLANG_BIN=' + str(toolchain) + '/\n')
-          PY
+
+          # 选用机器上可用的最高版本 LLVM（Intel runner 无 llvm@22 bottle，故不强制安装）
+          LLVM_OPT=""
+          for cand in "$BREW/opt/llvm@22" "$BREW/opt/llvm" "$BREW/opt/llvm@18" "$BREW/opt/llvm@17"; do
+            if [ -x "$cand/bin/clang" ]; then LLVM_OPT="$cand"; break; fi
+          done
+          if [ -z "$LLVM_OPT" ]; then echo "no brew LLVM found, falling back to xcrun clang"; fi
+
+          mkdir -p uefi-toolchain
+          if [ -n "$LLVM_OPT" ]; then
+            ln -sf "$LLVM_OPT/bin/clang" uefi-toolchain/clang
+            ln -sf "$LLVM_OPT/bin/llvm-lib" uefi-toolchain/llvm-lib
+            ln -sf "$LLVM_OPT/bin/llvm-rc" uefi-toolchain/llvm-rc
+            echo "selected LLVM: $LLVM_OPT"
+          else
+            ln -sf "$(xcrun -f clang)" uefi-toolchain/clang
+            ln -sf "$LLVM_OPT/bin/llvm-lib" uefi-toolchain/llvm-lib
+            ln -sf "$LLVM_OPT/bin/llvm-rc" uefi-toolchain/llvm-rc
+          fi
+          if [ -x "$BREW/opt/lld/bin/lld-link" ]; then
+            ln -sf "$BREW/opt/lld/bin/lld-link" uefi-toolchain/lld-link
+          elif command -v lld-link >/dev/null 2>&1; then
+            ln -sf "$(command -v lld-link)" uefi-toolchain/lld-link
+          fi
+          echo "CLANG_BIN=$PWD/uefi-toolchain/" >> "$GITHUB_ENV"
+
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          ls -l uefi-toolchain/
+          ./uefi-toolchain/clang --version | head -1 || true
+          ./uefi-toolchain/lld-link --version | head -1 || true
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           df -h /
