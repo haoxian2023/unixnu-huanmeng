@@ -93,6 +93,21 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           df -h /
 
+
+      - name: Pin locked FreeBSD source
+        working-directory: workspace/UniXNU-sheng/drivers/Ath12kWifi
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=95719d8a895bf8170851e9844d9b4092b1d2b6fe
+          mkdir -p deps
+          rm -rf deps/freebsd
+          test -d .git || echo "WARN Ath12kWifi not a git checkout"
+          git clone --filter=blob:none --sparse --no-checkout https://github.com/freebsd/freebsd-src.git deps/freebsd
+          git -C deps/freebsd fetch --depth 1 origin "$SHA" || git -C deps/freebsd fetch --filter=blob:none origin releng/15.1
+          git -C deps/freebsd checkout --detach "$SHA"
+          test "$(git -C deps/freebsd rev-parse HEAD)" = "$SHA"
+          echo "freebsd pinned at $SHA"
       - name: Prepare macOS installation
         working-directory: workspace/UniXNU
         run: |
