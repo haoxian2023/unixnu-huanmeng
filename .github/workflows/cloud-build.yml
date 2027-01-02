@@ -108,6 +108,37 @@ jobs:
           git -C deps/freebsd checkout --detach "$SHA"
           test "$(git -C deps/freebsd rev-parse HEAD)" = "$SHA"
           echo "freebsd pinned at $SHA"
+      - name: Stage owner fingerprint TAs or build without the fingerprint runtime
+        shell: bash
+        env:
+          SHENG_FP_TA_B64: ${{ secrets.SHENG_FP_TA_B64 }}
+          SHENG_KEYMINT_TA_B64: ${{ secrets.SHENG_KEYMINT_TA_B64 }}
+        run: |
+          set -euo pipefail
+          dest="$GITHUB_WORKSPACE/workspace/UniXNU-sheng/.cache/firmware/qcom/sm8550/sheng"
+          mkdir -p "$dest"
+          decode() { printf '%s' "$1" | python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode(sys.stdin.read().strip()))' "$2"; }
+          if [ -n "${SHENG_FP_TA_B64:-}" ]; then decode "$SHENG_FP_TA_B64" "$dest/fpcsheng.mbn"; fi
+          if [ -n "${SHENG_KEYMINT_TA_B64:-}" ]; then decode "$SHENG_KEYMINT_TA_B64" "$dest/keymint.mbn"; fi
+          ls -l "$dest" || true
+          if [ -s "$dest/fpcsheng.mbn" ] && [ -s "$dest/keymint.mbn" ]; then
+            echo "owner fingerprint TAs supplied; keeping payload.runtime.fingerprint = true"
+          else
+            echo "::warning::owner fingerprint TAs missing (secrets SHENG_FP_TA_B64 / SHENG_KEYMINT_TA_B64); building with payload.runtime.fingerprint = false so the images can still be produced"
+            python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('workspace/UniXNU-sheng/board.toml')
+          text = p.read_text(encoding='utf-8')
+          text, flag = re.subn(r'(?m)^"fingerprint"\s*=\s*true\s*$', '"fingerprint" = false', text)
+          text, karg = re.subn(r'"fingerprint=1"', '"fingerprint=0"', text)
+          p.write_text(text, encoding='utf-8')
+          print('board.toml patched: runtime flag %d, kernel arg %d' % (flag, karg))
+          if flag != 1 or karg < 1:
+              raise SystemExit('board.toml layout changed; refusing to build with unverified fingerprint settings')
+          PY
+            grep -n 'fingerprint' workspace/UniXNU-sheng/board.toml | cut -c1-140 || true
+          fi
+
       - name: Prepare macOS installation
         working-directory: workspace/UniXNU
         run: |
