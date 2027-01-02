@@ -117,7 +117,15 @@ jobs:
 
       - name: Build macOS images
         working-directory: workspace/UniXNU-sheng
-        run: scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+        env:
+          NATIVE_METAL_DIR: ${{ github.workspace }}/workspace/NativeMetal
+        run: |
+          set -euo pipefail
+          test -d "$NATIVE_METAL_DIR" || { echo "NativeMetal checkout missing: $NATIVE_METAL_DIR"; exit 1; }
+          for d in ../UniXNU/out/sheng/*/sheng_macos; do
+            if [ -d "$d" ]; then ln -sfn "$NATIVE_METAL_DIR" "$d/NativeMetal"; echo "linked $d/NativeMetal"; fi
+          done
+          scripts/package.sh --os macos-27 --uefi ../uefi-sheng
 
       - name: Build userdata root image
         if: inputs.root_storage
